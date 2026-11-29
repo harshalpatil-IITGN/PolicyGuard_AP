@@ -73,6 +73,112 @@ def _get_db():
     return conn
 
 
+def init_tenant_tables():
+    """Ensure tenants and users tables exist in local database."""
+    if ERP_DATA_SOURCE == "local":
+        with _get_db() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS tenants (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    industry TEXT,
+                    erp_system TEXT,
+                    currency TEXT DEFAULT 'INR',
+                    data_source TEXT DEFAULT 'mock',
+                    slack_channel TEXT DEFAULT '#supervity_proj_1',
+                    policy_type TEXT DEFAULT 'fin_ap_07',
+                    plan TEXT DEFAULT 'Starter Free',
+                    created_at TEXT
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT,
+                    email TEXT UNIQUE NOT NULL,
+                    full_name TEXT,
+                    role TEXT DEFAULT 'ap_manager',
+                    created_at TEXT,
+                    FOREIGN KEY(tenant_id) REFERENCES tenants(id)
+                )
+            """)
+            conn.commit()
+
+
+def save_tenant_and_user(data: dict) -> dict:
+    """Store tenant and user profile into local database."""
+    import uuid, datetime
+    init_tenant_tables()
+    company_name = data.get("company_name") or "My Enterprise Corp"
+    tenant_id = data.get("tenant_id") or f"tenant_{uuid.uuid4().hex[:8]}"
+    user_id = data.get("user_id") or f"user_{uuid.uuid4().hex[:8]}"
+    email = data.get("email") or f"admin@{company_name.lower().replace(' ', '')}.com"
+    full_name = data.get("full_name") or "Enterprise User"
+    role = data.get("role") or "ap_manager"
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+    if ERP_DATA_SOURCE == "local":
+        with _get_db() as conn:
+            conn.execute("""
+                INSERT OR REPLACE INTO tenants 
+                (id, name, industry, erp_system, currency, data_source, slack_channel, policy_type, plan, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                tenant_id,
+                company_name,
+                data.get("industry", "Infrastructure & Heavy Manufacturing"),
+                data.get("erp_system", "SAP S/4HANA"),
+                data.get("currency", "INR (₹)"),
+                data.get("data_source", "mock"),
+                data.get("slack_channel", "#supervity_proj_1"),
+                data.get("policy_type", "fin_ap_07"),
+                data.get("plan", "Starter Free"),
+                now_iso
+            ))
+
+            conn.execute("""
+                INSERT OR REPLACE INTO users
+                (id, tenant_id, email, full_name, role, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                user_id,
+                tenant_id,
+                email,
+                full_name,
+                role,
+                now_iso
+            ))
+            conn.commit()
+
+    return {
+        "tenant_id": tenant_id,
+        "company_name": company_name,
+        "user_id": user_id,
+        "email": email,
+        "full_name": full_name,
+        "role": role,
+        "plan": data.get("plan", "Starter Free")
+    }
+
+
+def get_current_tenant() -> dict:
+    """Retrieve active tenant profile or sensible fallback."""
+    init_tenant_tables()
+    if ERP_DATA_SOURCE == "local":
+        with _get_db() as conn:
+            row = conn.execute("SELECT * FROM tenants ORDER BY created_at DESC LIMIT 1").fetchone()
+            if row:
+                return dict(row)
+    return {
+        "id": "default_tenant",
+        "name": "Ashvaka Industries Group",
+        "industry": "Infrastructure & Heavy Manufacturing",
+        "erp_system": "SAP S/4HANA",
+        "currency": "INR (₹)",
+        "plan": "Starter Free"
+    }
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Helpers
 # ═══════════════════════════════════════════════════════════════════════════

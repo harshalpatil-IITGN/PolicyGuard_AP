@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { API } from '../config';
 
 export default function OnboardingWizard() {
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
+  const [submitting, setSubmitting] = useState(false);
   const [companyName, setCompanyName] = useState('Ashvaka Industries Group');
   const [industry, setIndustry] = useState('Infrastructure & Heavy Manufacturing');
   const [erpSystem, setErpSystem] = useState('SAP S/4HANA');
@@ -19,20 +21,41 @@ export default function OnboardingWizard() {
     if (saved) setCompanyName(saved);
   }, []);
 
-  const handleFinish = () => {
-    const config = {
-      companyName,
+  const handleFinish = async () => {
+    setSubmitting(true);
+    const userSession = JSON.parse(localStorage.getItem('policyguard_user') || '{}');
+    const payload = {
+      company_name: companyName,
       industry,
-      erpSystem,
+      erp_system: erpSystem,
       currency,
-      dataSource,
-      slackChannel,
-      policyType,
-      completedAt: new Date().toISOString(),
+      data_source: dataSource,
+      slack_channel: slackChannel,
+      policy_type: policyType,
+      email: userSession.email,
+      full_name: userSession.fullName,
+      role: userSession.role || 'ap_manager',
+      plan: userSession.plan || 'Starter Free',
     };
-    localStorage.setItem('policyguard_company', companyName);
-    localStorage.setItem('policyguard_onboarding', JSON.stringify(config));
-    navigate('/app/dashboard');
+
+    try {
+      const res = await fetch(`${API}/auth/onboard`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        localStorage.setItem('policyguard_tenant', JSON.stringify(data.tenant));
+      }
+    } catch (err) {
+      console.warn('Backend onboarding sync notice:', err);
+    } finally {
+      localStorage.setItem('policyguard_company', companyName);
+      localStorage.setItem('policyguard_onboarding', JSON.stringify(payload));
+      setSubmitting(false);
+      navigate('/app/dashboard');
+    }
   };
 
   return (
@@ -344,9 +367,10 @@ export default function OnboardingWizard() {
               </button>
               <button
                 onClick={handleFinish}
-                className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all shadow-lg shadow-emerald-600/25 flex items-center gap-1.5"
+                disabled={submitting}
+                className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all shadow-lg shadow-emerald-600/25 flex items-center gap-1.5 disabled:opacity-50"
               >
-                <span>🚀</span> Launch My Enterprise Workspace
+                <span>{submitting ? '⏳' : '🚀'}</span> {submitting ? 'Saving to Database...' : 'Launch My Enterprise Workspace'}
               </button>
             </div>
           </div>

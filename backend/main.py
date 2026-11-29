@@ -436,6 +436,52 @@ async def release_stopped_invoice(invoice_doc_number: str, req: ReleaseStopReque
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Multi-Tenant & Onboarding Endpoints
+# ═══════════════════════════════════════════════════════════════════════════
+
+class OnboardingPayload(BaseModel):
+    company_name: str
+    industry: Optional[str] = "Infrastructure & Heavy Manufacturing"
+    erp_system: Optional[str] = "SAP S/4HANA"
+    currency: Optional[str] = "INR (₹)"
+    data_source: Optional[str] = "mock"
+    slack_channel: Optional[str] = "#supervity_proj_1"
+    policy_type: Optional[str] = "fin_ap_07"
+    email: Optional[str] = None
+    full_name: Optional[str] = None
+    role: Optional[str] = "ap_manager"
+    plan: Optional[str] = "Starter Free"
+
+
+@app.post("/api/auth/onboard")
+async def onboard_organization(req: OnboardingPayload):
+    """Save onboarded organization and user profile into database."""
+    try:
+        saved = at.save_tenant_and_user(req.dict())
+        audit.log_event(
+            "ONBOARDING",
+            "TENANT_ONBOARDED",
+            "Success",
+            saved.get("email") or "user",
+            {"company": saved.get("company_name"), "role": saved.get("role")}
+        )
+        return {"success": True, "tenant": saved}
+    except Exception as e:
+        logger.exception("Error during tenant onboarding")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/tenants/current")
+async def get_current_tenant_info():
+    """Get active organization profile from database."""
+    try:
+        return at.get_current_tenant()
+    except Exception as e:
+        logger.exception("Error retrieving current tenant")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # POST /api/invoices/process-all — batch process all parked invoices
 # ═══════════════════════════════════════════════════════════════════════════
 

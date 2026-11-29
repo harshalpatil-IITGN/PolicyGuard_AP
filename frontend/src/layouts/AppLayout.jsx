@@ -9,12 +9,27 @@ const NAV_ITEMS = [
 
 export default function AppLayout() {
   const location = useLocation();
+  const [user, setUser] = useState(null);
   const [companyName, setCompanyName] = useState('Ashvaka Industries Group');
 
   useEffect(() => {
     const saved = localStorage.getItem('policyguard_company');
     if (saved) setCompanyName(saved);
+
+    const savedUser = localStorage.getItem('policyguard_user');
+    if (savedUser) {
+      try {
+        setUser(JSON.parse(savedUser));
+      } catch (e) {}
+    }
   }, [location]);
+
+  const handleSignOut = () => {
+    localStorage.removeItem('policyguard_user');
+    localStorage.removeItem('policyguard_company');
+    localStorage.removeItem('policyguard_onboarding');
+    window.location.href = '/auth';
+  };
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -32,6 +47,17 @@ export default function AppLayout() {
             <span className="hidden md:inline font-medium text-white/90">
               {companyName} • FIN-AP-07 v3.2
             </span>
+
+            {user && (
+              <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 bg-white/10 rounded-lg text-white font-medium border border-white/10">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                <span>{user.fullName || user.email?.split('@')[0]}</span>
+                <span className="text-[10px] uppercase font-bold px-1.5 py-0.2 bg-emerald-500/20 text-emerald-300 rounded border border-emerald-500/30">
+                  {user.role === 'controller' ? 'CFO' : user.role === 'procurement' ? 'Procurement' : 'AP Lead'}
+                </span>
+              </div>
+            )}
+
             <Link
               to="/demo"
               className="px-2.5 py-1 rounded-lg bg-amber-500/80 hover:bg-amber-500 text-slate-900 font-bold transition-colors"
@@ -50,6 +76,15 @@ export default function AppLayout() {
             >
               💳 Plans
             </Link>
+            {user && (
+              <button
+                onClick={handleSignOut}
+                title="Sign out"
+                className="px-2 py-1 rounded-lg bg-rose-500/30 hover:bg-rose-500/50 text-rose-200 transition-colors font-medium"
+              >
+                🚪
+              </button>
+            )}
           </div>
         </div>
       </header>
