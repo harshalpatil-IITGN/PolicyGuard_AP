@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Link, Outlet, useLocation } from 'react-router-dom';
 
 const NAV_ITEMS = [
   { to: '/app/dashboard', label: 'Dashboard',  icon: '📊' },
@@ -14,16 +14,28 @@ export default function AppLayout() {
     <div className="min-h-screen flex flex-col">
       {/* ── Top Header ── */}
       <header className="bg-brand-900 text-white shadow-lg">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="max-w-7xl mx-auto px-4 py-3 sm:py-4 flex items-center justify-between">
+          <Link to="/" className="flex items-center gap-3 hover:opacity-95 transition-opacity">
             <span className="text-2xl">🛡️</span>
             <div>
               <h1 className="text-xl font-bold tracking-tight">PolicyGuard AP</h1>
               <p className="text-xs text-blue-200">Agentic AI • Three-Way Match Engine</p>
             </div>
-          </div>
-          <div className="text-sm text-blue-200">
-            Ashvaka Industries Group • FIN-AP-07 v3.2
+          </Link>
+          <div className="flex items-center gap-3 text-xs text-blue-200">
+            <span className="hidden md:inline">Ashvaka Industries Group • FIN-AP-07 v3.2</span>
+            <Link
+              to="/"
+              className="px-2.5 py-1 rounded-lg bg-blue-800/60 hover:bg-blue-700/80 text-white transition-colors font-medium"
+            >
+              🏠 Home
+            </Link>
+            <Link
+              to="/pricing"
+              className="px-2.5 py-1 rounded-lg bg-blue-800/60 hover:bg-blue-700/80 text-white transition-colors font-medium"
+            >
+              💳 Pricing
+            </Link>
           </div>
         </div>
       </header>
