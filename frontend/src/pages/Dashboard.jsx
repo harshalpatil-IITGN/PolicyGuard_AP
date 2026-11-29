@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { API } from '../config';
 
-export default function Dashboard({ onNavigateToUpload }) {
+export default function Dashboard() {
+  const navigate = useNavigate();
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(false);
   const [processing, setProcessing] = useState(null);
@@ -325,7 +327,7 @@ export default function Dashboard({ onNavigateToUpload }) {
                 <div className="pt-4 border-t border-white/10 mt-3 flex items-center justify-between gap-2">
                   {story.isPdf ? (
                     <button
-                      onClick={() => onNavigateToUpload?.()}
+                      onClick={() => navigate('/app/upload')}
                       className="w-full py-1.5 px-3 bg-white text-slate-900 rounded-lg text-xs font-bold hover:bg-blue-50 transition-colors shadow-sm flex items-center justify-center gap-1.5"
                     >
                       <span>📄 Ingest PDF Sample</span>
@@ -393,7 +395,7 @@ export default function Dashboard({ onNavigateToUpload }) {
               className="px-3.5 py-1.5 text-xs bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 rounded-lg font-medium transition-colors shadow-sm"
               title="Reset all invoice statuses back to Parked"
             >
-              {resettingAll ? '⏳ Resetting...' : '↺ Reset All to Parked'}
+              {resettingAll ? '⏳ Resetting...' : '↺ Reset All'}
             </button>
             <button
               onClick={processAll}
