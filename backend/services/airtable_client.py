@@ -73,8 +73,25 @@ def _get_db():
     return conn
 
 
+import hashlib
+import secrets
+
+def _hash_password(password: str) -> str:
+    """Generate salted SHA-256 hash."""
+    salt = secrets.token_hex(16)
+    hashed = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+    return f"{salt}:{hashed}"
+
+def _verify_password(stored_hash: str, password: str) -> bool:
+    """Verify password against stored salt:hash."""
+    if not stored_hash or ":" not in stored_hash:
+        return False
+    salt, hashed = stored_hash.split(":", 1)
+    return hashlib.sha256((salt + password).encode("utf-8")).hexdigest() == hashed
+
+
 def init_tenant_tables():
-    """Ensure tenants and users tables exist in local database."""
+    """Ensure tenants and users tables exist in local database with all columns."""
     if ERP_DATA_SOURCE == "local":
         with _get_db() as conn:
             conn.execute("""
@@ -99,10 +116,206 @@ def init_tenant_tables():
                     full_name TEXT,
                     role TEXT DEFAULT 'ap_manager',
                     created_at TEXT,
+                    password_hash TEXT,
+                    google_id TEXT,
                     FOREIGN KEY(tenant_id) REFERENCES tenants(id)
                 )
             """)
+            # Ensure any missing columns are added gracefully
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+            if "password_hash" not in cols:
+                conn.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
+            if "google_id" not in cols:
+                conn.execute("ALTER TABLE users ADD COLUMN google_id TEXT")
             conn.commit()
+
+
+def get_user_by_email(email: str) -> Optional[dict]:
+    """Retrieve user and linked tenant profile by email (case-insensitive)."""
+    init_tenant_tables()
+    if not email:
+        return None
+    if ERP_DATA_SOURCE == "local":
+        with _get_db() as conn:
+            row = conn.execute("""
+                SELECT u.id as user_id, u.email, u.full_name, u.role, u.password_hash, u.google_id,
+                       u.created_at as user_created_at,
+                       t.id as tenant_id, t.name as company_name, t.industry, t.erp_system,
+                       t.currency, t.slack_channel, t.policy_type, t.plan
+                FROM users u
+                LEFT JOIN tenants t ON u.tenant_id = t.id
+                WHERE LOWER(u.email) = LOWER(?)
+                LIMIT 1
+            """, (email.strip(),)).fetchone()
+            if row:
+                return dict(row)
+    return None
+
+
+def register_user(data: dict) -> dict:
+    """Register a new user and organization tenant."""
+    import uuid, datetime
+    init_tenant_tables()
+    email = data.get("email", "").strip().lower()
+    raw_password = data.get("password", "")
+    full_name = data.get("full_name") or (email.split("@")[0].replace(".", " ").title() if email else "Enterprise User")
+    company_name = data.get("company_name") or f"{full_name}'s Enterprise"
+    role = data.get("role", "ap_manager")
+    tenant_id = data.get("tenant_id") or f"tenant_{uuid.uuid4().hex[:8]}"
+    user_id = data.get("user_id") or f"user_{uuid.uuid4().hex[:8]}"
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    pwd_hash = _hash_password(raw_password) if raw_password else None
+
+    if ERP_DATA_SOURCE == "local":
+        with _get_db() as conn:
+            existing = conn.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(?)", (email,)).fetchone()
+            if existing:
+                raise ValueError("An account with this email already exists.")
+
+            conn.execute("""
+                INSERT OR REPLACE INTO tenants 
+                (id, name, industry, erp_system, currency, data_source, slack_channel, policy_type, plan, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                tenant_id,
+                company_name,
+                data.get("industry", "Infrastructure & Heavy Manufacturing"),
+                data.get("erp_system", "SAP S/4HANA"),
+                data.get("currency", "INR (₹)"),
+                data.get("data_source", "mock"),
+                data.get("slack_channel", "#supervity_proj_1"),
+                data.get("policy_type", "fin_ap_07"),
+                data.get("plan", "Starter Free"),
+                now_iso
+            ))
+
+            conn.execute("""
+                INSERT INTO users
+                (id, tenant_id, email, full_name, role, created_at, password_hash, google_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                user_id,
+                tenant_id,
+                email,
+                full_name,
+                role,
+                now_iso,
+                pwd_hash,
+                data.get("google_id")
+            ))
+            conn.commit()
+
+    return {
+        "user_id": user_id,
+        "tenant_id": tenant_id,
+        "email": email,
+        "full_name": full_name,
+        "company_name": company_name,
+        "role": role,
+        "plan": data.get("plan", "Starter Free"),
+        "industry": data.get("industry", "Infrastructure & Heavy Manufacturing"),
+        "erp_system": data.get("erp_system", "SAP S/4HANA"),
+        "currency": data.get("currency", "INR (₹)"),
+        "slack_channel": data.get("slack_channel", "#supervity_proj_1"),
+        "policy_type": data.get("policy_type", "fin_ap_07")
+    }
+
+
+def authenticate_user(email: str, password: str) -> tuple[bool, str, Optional[dict]]:
+    """Verify user credentials. Returns (success, code, profile_dict)."""
+    user = get_user_by_email(email)
+    if not user:
+        return False, "USER_NOT_FOUND", None
+
+    stored_hash = user.get("password_hash")
+    if not stored_hash:
+        # If created without a password, assign password on first sign-in
+        if password:
+            with _get_db() as conn:
+                new_hash = _hash_password(password)
+                conn.execute("UPDATE users SET password_hash = ? WHERE LOWER(email) = LOWER(?)", (new_hash, email.strip()))
+                conn.commit()
+            stored_hash = new_hash
+            user["password_hash"] = stored_hash
+        else:
+            return False, "INVALID_CREDENTIALS", None
+
+    if not _verify_password(stored_hash, password):
+        return False, "INVALID_CREDENTIALS", None
+
+    user.pop("password_hash", None)
+    return True, "SUCCESS", user
+
+
+def authenticate_google_user(email: str, full_name: str, google_id: str) -> tuple[bool, bool, dict]:
+    """Authenticate or register Google user. Returns (success, is_new, profile_dict)."""
+    import uuid, datetime
+    init_tenant_tables()
+    email = email.strip().lower()
+    user = get_user_by_email(email)
+    if user:
+        if not user.get("google_id") and google_id:
+            with _get_db() as conn:
+                conn.execute("UPDATE users SET google_id = ? WHERE LOWER(email) = LOWER(?)", (google_id, email))
+                conn.commit()
+        user.pop("password_hash", None)
+        return True, False, user
+
+    company_name = f"{full_name.split()[0]}'s Enterprise" if full_name else "My Enterprise Corp"
+    tenant_id = f"tenant_{uuid.uuid4().hex[:8]}"
+    user_id = f"user_{uuid.uuid4().hex[:8]}"
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+    if ERP_DATA_SOURCE == "local":
+        with _get_db() as conn:
+            conn.execute("""
+                INSERT INTO tenants 
+                (id, name, industry, erp_system, currency, data_source, slack_channel, policy_type, plan, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                tenant_id,
+                company_name,
+                "Infrastructure & Heavy Manufacturing",
+                "SAP S/4HANA",
+                "INR (₹)",
+                "mock",
+                "#supervity_proj_1",
+                "fin_ap_07",
+                "Starter Free",
+                now_iso
+            ))
+
+            conn.execute("""
+                INSERT INTO users
+                (id, tenant_id, email, full_name, role, created_at, password_hash, google_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                user_id,
+                tenant_id,
+                email,
+                full_name,
+                "ap_manager",
+                now_iso,
+                None,
+                google_id
+            ))
+            conn.commit()
+
+    new_profile = {
+        "user_id": user_id,
+        "tenant_id": tenant_id,
+        "email": email,
+        "full_name": full_name,
+        "company_name": company_name,
+        "role": "ap_manager",
+        "plan": "Starter Free",
+        "industry": "Infrastructure & Heavy Manufacturing",
+        "erp_system": "SAP S/4HANA",
+        "currency": "INR (₹)",
+        "slack_channel": "#supervity_proj_1",
+        "policy_type": "fin_ap_07"
+    }
+    return True, True, new_profile
 
 
 def save_tenant_and_user(data: dict) -> dict:

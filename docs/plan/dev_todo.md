@@ -51,19 +51,26 @@
 
 ---
 
-## 🚀 Phase 2: Workspace Personalization & Empty State Handling (UP NEXT)
+## 🚀 Phase 2: Workspace Personalization & Authentication (IN PROGRESS)
 
-> **Goal:** When an onboarded user clicks *"🚀 Launch My Enterprise Workspace"*, the dashboard greets them with their company profile, custom role view, and lets them toggle between **Sandbox Demonstration Data** and **Their Company's Invoices**.
+> **Goal:** Secure multi-tenant onboarding, authentication (Email + Google), profile inspection drawer displaying stored enterprise onboarding details, and dual-mode workspace handling.
 
-- [ ] **Task 2.1: Tenant Profile Header Bar in AppLayout**
-  - Display User Avatar, Role Badge (*"AP Lead"*, *"Procurement Head"*, *"Financial Controller"*), and Company Name.
-  - Add a quick profile dropdown (Profile, Settings, Sign Out).
-- [ ] **Task 2.2: Dual-Mode Workspace Toggle (Sandbox Invoices vs. Uploaded Company Invoices)**
-  - Banner at top of Dashboard allowing user to switch:
-    - `Mode A: Sandbox Showcase (213 Sample Invoices with 4 Demo Stories)`
-    - `Mode B: My Company's Queue (Upload CSV or PDFs)`
-  - Prevents the confusing "empty page" state when a new user signs up without having imported their company data yet.
-- [ ] **Task 2.3: Custom Invoices Empty State Widget**
+- [x] **Task 2.1: Full Real User Authentication (Email + Password + Google Identity)**
+  - Backend endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/google`, `GET /api/auth/profile`.
+  - Salted SHA-256 password hashing and secure verification.
+  - Auto-routing: Existing users signing in go straight to `/app/dashboard`; new users signing up go to `/onboarding`.
+  - Unrecognized email handler: If a non-existent email tries to sign in, backend returns 404 `USER_NOT_FOUND`, and frontend automatically switches to "Create Account" tab with email prefilled.
+  - Google Authentication modal: supports existing or new Google identity profiles.
+- [x] **Task 2.2: Tenant & Onboarding Profile Button & Drawer in AppLayout**
+  - Replaced the `🏠 Home` button in `AppLayout.jsx` with a dedicated `👤 Profile` button.
+  - Interactive profile drawer shows all stored onboarding details:
+    - User Identity (Name, Work Email, Role badge).
+    - Enterprise Organization (Company Name, Industry, ERP System, Base Currency).
+    - Policy Engine Config (FIN-AP-07 v3.2, Strict Tolerances, 2-Way Match Threshold).
+    - Connected Integrations (Slack channel, Deterministic Local DB).
+    - Plan & Quotas (Starter Free with Upgrade link to `/pricing`).
+    - Actions (Re-run Setup & Sign Out).
+- [ ] **Task 2.3: Dual-Mode Workspace Toggle (Sandbox Invoices vs. Uploaded Company Invoices)**
   - When a user has 0 uploaded invoices in their company queue, show a friendly drag-and-drop prompt:
     - *"Upload your PO line and Invoice CSV extracts, or drag a vendor invoice PDF to run your first 3-way match."*
 

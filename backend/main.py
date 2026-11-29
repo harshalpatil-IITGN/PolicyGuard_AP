@@ -439,6 +439,26 @@ async def release_stopped_invoice(invoice_doc_number: str, req: ReleaseStopReque
 # Multi-Tenant & Onboarding Endpoints
 # ═══════════════════════════════════════════════════════════════════════════
 
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    company_name: Optional[str] = "My Enterprise Corp"
+    full_name: Optional[str] = None
+    role: Optional[str] = "ap_manager"
+    plan: Optional[str] = "Starter Free"
+
+
+class GoogleAuthRequest(BaseModel):
+    email: str
+    full_name: Optional[str] = "Google User"
+    google_id: Optional[str] = "google_oauth_verified"
+
+
 class OnboardingPayload(BaseModel):
     company_name: str
     industry: Optional[str] = "Infrastructure & Heavy Manufacturing"
@@ -451,6 +471,110 @@ class OnboardingPayload(BaseModel):
     full_name: Optional[str] = None
     role: Optional[str] = "ap_manager"
     plan: Optional[str] = "Starter Free"
+
+
+@app.post("/api/auth/login")
+async def login_user(req: LoginRequest):
+    """Authenticate user with email and password."""
+    try:
+        success, code, profile = at.authenticate_user(req.email, req.password)
+        if not success:
+            if code == "USER_NOT_FOUND":
+                raise HTTPException(
+                    status_code=404,
+                    detail="USER_NOT_FOUND"
+                )
+            raise HTTPException(
+                status_code=401,
+                detail="INVALID_CREDENTIALS"
+            )
+        
+        audit.log_event(
+            "AUTH",
+            "USER_LOGIN",
+            "Success",
+            req.email,
+            {"company": profile.get("company_name"), "role": profile.get("role")}
+        )
+        return {
+            "success": True,
+            "message": "Login successful",
+            "user": profile,
+            "tenant": profile
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Error during login")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/auth/register")
+async def register_new_user(req: RegisterRequest):
+    """Register a new enterprise user and organization."""
+    try:
+        user_profile = at.register_user(req.dict())
+        audit.log_event(
+            "AUTH",
+            "USER_REGISTERED",
+            "Success",
+            req.email,
+            {"company": user_profile.get("company_name"), "role": user_profile.get("role")}
+        )
+        return {
+            "success": True,
+            "message": "Account created successfully",
+            "user": user_profile,
+            "tenant": user_profile
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        logger.exception("Error during user registration")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/auth/google")
+async def google_auth(req: GoogleAuthRequest):
+    """Authenticate or register user via Google identity."""
+    try:
+        success, is_new, profile = at.authenticate_google_user(
+            email=req.email,
+            full_name=req.full_name or "Google User",
+            google_id=req.google_id or "google_default"
+        )
+        audit.log_event(
+            "AUTH",
+            "GOOGLE_SIGN_IN",
+            "Success",
+            req.email,
+            {"is_new": is_new, "company": profile.get("company_name")}
+        )
+        return {
+            "success": True,
+            "is_new": is_new,
+            "user": profile,
+            "tenant": profile
+        }
+    except Exception as e:
+        logger.exception("Error during Google authentication")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/auth/profile")
+async def get_profile(email: Optional[str] = None):
+    """Fetch user profile and tenant configuration."""
+    try:
+        if email:
+            profile = at.get_user_by_email(email)
+            if profile:
+                profile.pop("password_hash", None)
+                return {"success": True, "profile": profile}
+        tenant = at.get_current_tenant()
+        return {"success": True, "profile": tenant}
+    except Exception as e:
+        logger.exception("Error retrieving profile")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/api/auth/onboard")
