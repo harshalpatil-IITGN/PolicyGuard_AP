@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, Link, Outlet, useLocation } from 'react-router-dom';
 
 const NAV_ITEMS = [
@@ -11,7 +11,7 @@ export default function AppLayout() {
   const location = useLocation();
   const [companyName, setCompanyName] = useState('Ashvaka Industries Group');
 
-  React.useEffect(() => {
+  useEffect(() => {
     const saved = localStorage.getItem('policyguard_company');
     if (saved) setCompanyName(saved);
   }, [location]);

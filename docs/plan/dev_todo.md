@@ -1,0 +1,125 @@
+# 📋 PolicyGuard AP — Development Roadmap & Action TO-DO List
+
+> **Master Plan of Action & Progress Tracker**  
+> *Track: From Sandbox Prototype → Production Multi-Tenant B2B SaaS.*  
+> *Last Updated: 29 Nov 2026*
+
+---
+
+## 🧭 High-Level Implementation Phases
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                            DEVELOPMENT PHASES                               │
+├────────────────────┬────────────────────┬───────────────────────────────────┤
+│ Phase 1: Public    │ Phase 2: Workspace │ Phase 3: Tenant Data & Uploads    │
+│ Marketing & Funnel │ Personalization    │ (Bring Your Own Invoices)         │
+│ [STATUS: 100% DONE]│ [STATUS: UP NEXT]  │ [STATUS: PLANNED]                 │
+├────────────────────┼────────────────────┼───────────────────────────────────┤
+│ Phase 4: Quota &   │ Phase 5: Team HITL │ Phase 6: Enterprise Integrations  │
+│ Stripe Billing     │ & Approvals        │ (SAP / Oracle / GSTN)             │
+│ [STATUS: PLANNED]  │ [STATUS: PLANNED]  │ [STATUS: FUTURE]                  │
+└────────────────────┴────────────────────┴───────────────────────────────────┘
+```
+
+---
+
+## ✅ Phase 1: Public Marketing & Conversion Funnel (COMPLETED)
+
+- [x] **Step 1: Install React Router & URL Navigation**
+  - Migrated from flat `useState` tab toggling to real URL routes (`/`, `/pricing`, `/demo`, `/auth`, `/onboarding`, `/app/*`).
+  - Added `<BrowserRouter>`, `<Routes>`, and SPA fallback rewrites in `vercel.json`.
+- [x] **Step 2: High-Converting Landing Page (`/`)**
+  - Hero section: *"Stop Paying Wrong Invoices"*, trust badges, key performance metrics.
+  - Pain $\to$ Solution cards (15-min checks $\to$ &lt;1.2s auto-pass; closed PO leakage $\to$ HOLD-1 payment block; phone interruptions $\to$ 1-click Slack cards).
+  - 4-step visual flow & 9-card enterprise feature grid.
+- [x] **Step 2b: Transparent Freemium Pricing Page (`/pricing`)**
+  - Monthly vs. Annual billing toggle with 20% discount badge.
+  - 3 Tiers: Starter (₹0 Free), Professional (₹4,999/mo), Enterprise (Custom).
+  - 11-feature comparison matrix & interactive FAQ accordion.
+- [x] **Step 3: Interactive Sandbox Demo Page (`/demo`)**
+  - Dedicated sandbox environment with amber announcement banner.
+  - 1-click `↺ Reset Sandbox` button.
+  - Embedded tabs for 3-Way Match, PDF Vision Ingestion, and Live Audit Trail.
+  - Bottom sticky conversion bar nudging towards account creation.
+- [x] **Step 3b: Auth Page (`/auth`) & 4-Step Onboarding Wizard (`/onboarding`)**
+  - Auth page with Sign In / Sign Up modes, Google OAuth UI, and enterprise role selectors.
+  - 4-step wizard: 1. Organization $\to$ 2. Data Connection $\to$ 3. Slack HITL $\to$ 4. Policy Rules.
+- [x] **Bugfix: Fixed `AppLayout.jsx` blank screen**
+  - *Root Cause:* Missing `useState` import in `AppLayout.jsx` triggered `ReferenceError: useState is not defined`, crashing the entire React tree upon launching the workspace.
+  - *Fix:* Added `import React, { useState, useEffect } from 'react';` and verified build (`✓ built in 1.18s`).
+
+---
+
+## 🚀 Phase 2: Workspace Personalization & Empty State Handling (UP NEXT)
+
+> **Goal:** When an onboarded user clicks *"🚀 Launch My Enterprise Workspace"*, the dashboard greets them with their company profile, custom role view, and lets them toggle between **Sandbox Demonstration Data** and **Their Company's Invoices**.
+
+- [ ] **Task 2.1: Tenant Profile Header Bar in AppLayout**
+  - Display User Avatar, Role Badge (*"AP Lead"*, *"Procurement Head"*, *"Financial Controller"*), and Company Name.
+  - Add a quick profile dropdown (Profile, Settings, Sign Out).
+- [ ] **Task 2.2: Dual-Mode Workspace Toggle (Sandbox Invoices vs. Uploaded Company Invoices)**
+  - Banner at top of Dashboard allowing user to switch:
+    - `Mode A: Sandbox Showcase (213 Sample Invoices with 4 Demo Stories)`
+    - `Mode B: My Company's Queue (Upload CSV or PDFs)`
+  - Prevents the confusing "empty page" state when a new user signs up without having imported their company data yet.
+- [ ] **Task 2.3: Custom Invoices Empty State Widget**
+  - When a user has 0 uploaded invoices in their company queue, show a friendly drag-and-drop prompt:
+    - *"Upload your PO line and Invoice CSV extracts, or drag a vendor invoice PDF to run your first 3-way match."*
+
+---
+
+## 🗄️ Phase 3: Tenant Data & "Bring Your Own Invoices" (Multi-Tenancy)
+
+> **Goal:** Separate User A's data from User B's data so each company has their own isolated invoice queue and audit trail.
+
+- [ ] **Task 3.1: Multi-Tenant Backend API Routing**
+  - Update FastAPI backend to accept a `tenant_id` or `X-Company-Name` header.
+  - Isolate SQLite or PostgreSQL storage per organization.
+- [ ] **Task 3.2: Custom CSV Table Uploader**
+  - UI modal allowing users to drag & drop their ERP CSV extracts (`invoice_header.csv`, `invoice_line.csv`, `po_line.csv`, `goods_receipt.csv`).
+  - Automated column mapping validator matching columns to the PolicyGuard schema.
+- [ ] **Task 3.3: Direct PDF Ingestion to Company Queue**
+  - Invoices uploaded via the PDF tab are automatically appended to the user's active invoice queue.
+
+---
+
+## 💳 Phase 4: Quota Management & Stripe Billing
+
+> **Goal:** Enforce freemium limits (50 free invoices/mo) and collect payments for Professional upgrades.
+
+- [ ] **Task 4.1: Monthly Quota Usage Meter**
+  - Display progress bar on Dashboard: `42 / 50 free invoices processed this month`.
+  - Show warning modal when quota reaches 100%.
+- [ ] **Task 4.2: Stripe Checkout Integration**
+  - Integrate Stripe test mode for the ₹4,999/month Professional plan.
+  - Webhook listener to automatically upgrade tenant account to `plan: "professional"`.
+- [ ] **Task 4.3: Feature Gating**
+  - Lock Slack Interactive Decision Cards and Multi-page PDF AI Ingestion behind the Professional tier.
+
+---
+
+## 👥 Phase 5: Team Collaboration & Approver Roles
+
+> **Goal:** AP managers invite category heads and controllers to approve marginal variances.
+
+- [ ] **Task 5.1: Team Management Page (`/app/team`)**
+  - Invite colleagues by email with designated roles (`AP Manager`, `Approver`, `CFO`, `Viewer`).
+- [ ] **Task 5.2: Role-Based Filtering**
+  - Procurement Heads only see invoices escalated to their value band.
+  - Financial Controllers see halted invoices with the `APR-1` release override button.
+
+---
+
+## 📊 Quick Testing Cheat-Sheet for End Users
+
+| Action to Test | URL | Expected Outcome |
+| :--- | :--- | :--- |
+| **Visit Public Landing** | `/` | Hero section, 3 pain cards, CTAs render smoothly. |
+| **View Pricing Plans** | `/pricing` | 3 tiers, annual toggle (20% off), interactive FAQs. |
+| **Test Sandbox Demo** | `/demo` | Live 3-way match, amber banner, PDF OCR, audit trail. |
+| **Sign Up Flow** | `/auth?mode=signup` | Form validates company name & role, redirects to wizard. |
+| **Onboarding Wizard** | `/onboarding` | 4 steps save choices to profile; launches workspace. |
+| **Workspace Dashboard** | `/app/dashboard` | Shows customized company name, KPI metrics, invoice table. |
+| **Reset Records** | Click *↺ Reset All* | All invoices set to Parked in 0.2s. |
+| **Run PDF OCR Match** | `/app/upload` | Gemini extracts vendor data and runs 3-way match. |
