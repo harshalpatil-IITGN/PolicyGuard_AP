@@ -9,6 +9,12 @@ const NAV_ITEMS = [
 
 export default function AppLayout() {
   const location = useLocation();
+  const [companyName, setCompanyName] = useState('Ashvaka Industries Group');
+
+  React.useEffect(() => {
+    const saved = localStorage.getItem('policyguard_company');
+    if (saved) setCompanyName(saved);
+  }, [location]);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -22,8 +28,16 @@ export default function AppLayout() {
               <p className="text-xs text-blue-200">Agentic AI • Three-Way Match Engine</p>
             </div>
           </Link>
-          <div className="flex items-center gap-3 text-xs text-blue-200">
-            <span className="hidden md:inline">Ashvaka Industries Group • FIN-AP-07 v3.2</span>
+          <div className="flex items-center gap-2 sm:gap-3 text-xs text-blue-200">
+            <span className="hidden md:inline font-medium text-white/90">
+              {companyName} • FIN-AP-07 v3.2
+            </span>
+            <Link
+              to="/demo"
+              className="px-2.5 py-1 rounded-lg bg-amber-500/80 hover:bg-amber-500 text-slate-900 font-bold transition-colors"
+            >
+              🧪 Sandbox
+            </Link>
             <Link
               to="/"
               className="px-2.5 py-1 rounded-lg bg-blue-800/60 hover:bg-blue-700/80 text-white transition-colors font-medium"
@@ -34,7 +48,7 @@ export default function AppLayout() {
               to="/pricing"
               className="px-2.5 py-1 rounded-lg bg-blue-800/60 hover:bg-blue-700/80 text-white transition-colors font-medium"
             >
-              💳 Pricing
+              💳 Plans
             </Link>
           </div>
         </div>

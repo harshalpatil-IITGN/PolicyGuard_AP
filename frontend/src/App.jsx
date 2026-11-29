@@ -4,9 +4,12 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 // Layouts
 import AppLayout from './layouts/AppLayout';
 
-// Public Pages
+// Public & Funnel Pages
 import LandingPage from './pages/LandingPage';
 import PricingPage from './pages/PricingPage';
+import DemoPage from './pages/DemoPage';
+import AuthPage from './pages/AuthPage';
+import OnboardingWizard from './pages/OnboardingWizard';
 
 // Authenticated App Pages
 import Dashboard from './pages/Dashboard';
@@ -20,6 +23,9 @@ export default function App() {
         {/* ── Public Visitor Pages ── */}
         <Route path="/" element={<LandingPage />} />
         <Route path="/pricing" element={<PricingPage />} />
+        <Route path="/demo" element={<DemoPage />} />
+        <Route path="/auth" element={<AuthPage />} />
+        <Route path="/onboarding" element={<OnboardingWizard />} />
 
         {/* ── Authenticated App Shell ── */}
         <Route path="/app" element={<AppLayout />}>

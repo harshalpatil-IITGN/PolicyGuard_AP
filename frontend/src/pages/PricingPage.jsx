@@ -52,13 +52,13 @@ export default function PricingPage() {
           </div>
           <div className="flex items-center gap-3">
             <Link
-              to="/app/dashboard"
+              to="/auth"
               className="text-sm font-medium text-gray-600 hover:text-brand-700 transition-colors hidden sm:block"
             >
               Sign In
             </Link>
             <Link
-              to="/app/dashboard"
+              to="/demo"
               className="px-4 py-2 bg-brand-600 text-white text-sm font-semibold rounded-lg hover:bg-brand-700 transition-colors shadow-sm"
             >
               Try Free →
@@ -161,7 +161,7 @@ export default function PricingPage() {
 
             <div className="mt-8 pt-6 border-t border-gray-100">
               <Link
-                to="/app/dashboard"
+                to="/auth?mode=signup"
                 className="w-full py-2.5 px-4 bg-gray-900 text-white text-xs font-bold rounded-xl hover:bg-gray-800 transition-colors flex items-center justify-center gap-1.5 shadow-sm"
               >
                 Start Free Now →
@@ -234,7 +234,7 @@ export default function PricingPage() {
 
             <div className="mt-8 pt-6 border-t border-gray-100">
               <Link
-                to="/app/dashboard"
+                to="/auth?mode=signup"
                 className="w-full py-3 px-4 bg-brand-600 text-white text-xs font-bold rounded-xl hover:bg-brand-700 transition-all shadow-md shadow-brand-600/25 flex items-center justify-center gap-1.5"
               >
                 <span>⚡</span> Start 14-Day Free Trial

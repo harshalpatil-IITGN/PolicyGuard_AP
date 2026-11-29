@@ -18,13 +18,13 @@ export default function LandingPage() {
           </div>
           <div className="flex items-center gap-3">
             <Link
-              to="/app/dashboard"
+              to="/auth"
               className="text-sm font-medium text-gray-600 hover:text-brand-700 transition-colors hidden sm:block"
             >
               Sign In
             </Link>
             <Link
-              to="/app/dashboard"
+              to="/demo"
               className="px-4 py-2 bg-brand-600 text-white text-sm font-semibold rounded-lg hover:bg-brand-700 transition-colors shadow-sm"
             >
               Try Free →
@@ -52,7 +52,7 @@ export default function LandingPage() {
             </p>
             <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
               <Link
-                to="/app/dashboard"
+                to="/demo"
                 className="w-full sm:w-auto px-8 py-3.5 bg-brand-600 text-white text-base font-bold rounded-xl hover:bg-brand-700 transition-all shadow-lg shadow-brand-600/25 flex items-center justify-center gap-2"
               >
                 <span>⚡</span> Try Interactive Demo
@@ -218,7 +218,7 @@ export default function LandingPage() {
           </p>
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
             <Link
-              to="/app/dashboard"
+              to="/auth?mode=signup"
               className="w-full sm:w-auto px-8 py-3.5 bg-brand-600 text-white text-base font-bold rounded-xl hover:bg-brand-700 transition-all shadow-lg shadow-brand-600/25 flex items-center justify-center gap-2"
             >
               <span>🚀</span> Start Free Now
