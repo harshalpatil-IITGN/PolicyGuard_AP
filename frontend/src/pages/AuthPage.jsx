@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { API } from '../config';
 
 export default function AuthPage() {
   const [searchParams] = useSearchParams();
@@ -70,9 +71,7 @@ export default function AuthPage() {
       const googleName = payload.name || googleEmail.split('@')[0];
       const googleSub = payload.sub || 'google_user';
 
-      const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
-
-      const res = await fetch(`${API_BASE}/api/auth/google`, {
+      const res = await fetch(`${API}/auth/google`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -204,11 +203,9 @@ export default function AuthPage() {
       return;
     }
 
-    const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
-
     try {
       if (mode === 'signin') {
-        const res = await fetch(`${API_BASE}/api/auth/login`, {
+        const res = await fetch(`${API}/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: email.trim(), password }),
@@ -271,7 +268,7 @@ export default function AuthPage() {
           return;
         }
 
-        const res = await fetch(`${API_BASE}/api/auth/register`, {
+        const res = await fetch(`${API}/auth/register`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
