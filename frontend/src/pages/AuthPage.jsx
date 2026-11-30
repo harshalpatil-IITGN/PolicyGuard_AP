@@ -6,27 +6,40 @@ export default function AuthPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const [mode, setMode] = useState(searchParams.get('mode') === 'signup' ? 'signup' : 'signin');
-  const [email, setEmail] = useState('');
+  // Modes: 'signin' | 'signup' | 'forgot' | 'reset'
+  const initialMode = searchParams.get('reset_token')
+    ? 'reset'
+    : searchParams.get('mode') === 'signup'
+    ? 'signup'
+    : 'signin';
+
+  const [mode, setMode] = useState(initialMode);
+  const [email, setEmail] = useState(searchParams.get('email') || '');
   const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [companyName, setCompanyName] = useState('');
-  const [role, setRole] = useState('ap_manager');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetToken, setResetToken] = useState(searchParams.get('reset_token') || '');
+
+  // Password visibility state
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [devResetLink, setDevResetLink] = useState(null);
 
-  // Google OAuth Client ID resolution (from .env or localStorage test key)
-  const [googleClientId, setGoogleClientId] = useState(
+  // Google OAuth Client ID resolution
+  const [googleClientId] = useState(
     import.meta.env.VITE_GOOGLE_CLIENT_ID || localStorage.getItem('policyguard_google_client_id') || ''
   );
-  const [showGcpModal, setShowGcpModal] = useState(false);
-  const [inputClientId, setInputClientId] = useState('');
-  const [copiedOrigin, setCopiedOrigin] = useState(false);
   const googleBtnContainerRef = useRef(null);
 
   useEffect(() => {
-    if (searchParams.get('mode') === 'signup') {
+    if (searchParams.get('reset_token')) {
+      setMode('reset');
+      setResetToken(searchParams.get('reset_token'));
+    } else if (searchParams.get('mode') === 'signup') {
       setMode('signup');
     }
   }, [searchParams]);
@@ -103,6 +116,7 @@ export default function AuthPage() {
       localStorage.setItem('policyguard_company', profile.company_name || `${googleName}'s Enterprise`);
 
       if (data.is_new) {
+        // Send to onboarding wizard so they can configure their company & ERP
         navigate('/onboarding');
       } else {
         localStorage.setItem(
@@ -175,22 +189,7 @@ export default function AuthPage() {
     };
   }, [googleClientId]);
 
-  const handleSaveClientIdFromModal = () => {
-    if (!inputClientId.trim()) return;
-    const cleanId = inputClientId.trim();
-    localStorage.setItem('policyguard_google_client_id', cleanId);
-    setGoogleClientId(cleanId);
-    setShowGcpModal(false);
-    setNotice('✓ Google Client ID configured! Click the Google button to sign in.');
-  };
-
-  const handleCopyOrigins = () => {
-    const origins = `${window.location.origin}\nhttps://policyguard-ap.vercel.app`;
-    navigator.clipboard.writeText(origins);
-    setCopiedOrigin(true);
-    setTimeout(() => setCopiedOrigin(false), 2500);
-  };
-
+  // Handle Sign In & Sign Up
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
@@ -220,7 +219,7 @@ export default function AuthPage() {
         }
 
         if (res.status === 401) {
-          setError('Incorrect password. Please verify your credentials and try again.');
+          setError('Incorrect password. Please verify your credentials or click "Forgot password?".');
           setLoading(false);
           return;
         }
@@ -262,21 +261,12 @@ export default function AuthPage() {
         navigate('/app/dashboard');
       } else {
         // mode === 'signup'
-        if (!companyName.trim()) {
-          setError('Please enter your company or organization name.');
-          setLoading(false);
-          return;
-        }
-
         const res = await fetch(`${API}/auth/register`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             email: email.trim(),
             password,
-            company_name: companyName.trim(),
-            full_name: fullName.trim() || email.split('@')[0],
-            role,
             plan: 'Starter Free',
           }),
         });
@@ -298,20 +288,113 @@ export default function AuthPage() {
           'policyguard_user',
           JSON.stringify({
             email: profile.email || email,
-            fullName: profile.full_name || fullName || email.split('@')[0],
-            role: profile.role || role,
+            fullName: profile.full_name || email.split('@')[0],
+            role: profile.role || 'ap_manager',
             plan: 'Starter Free',
             userId: profile.user_id,
             tenantId: profile.tenant_id,
           })
         );
-        localStorage.setItem('policyguard_company', companyName);
+        localStorage.setItem('policyguard_company', profile.company_name || 'My Enterprise Corp');
 
+        // Forward new account to onboarding to configure Name, Role, Company, and ERP!
         navigate('/onboarding');
       }
     } catch (err) {
       console.error('Auth error:', err);
       setError(err.message || 'Unable to connect to authentication server.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Handle Forgot Password Request
+  const handleForgotPassword = async (e) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setDevResetLink(null);
+
+    if (!email) {
+      setError('Please enter your registered email address.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch(`${API}/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+
+      if (res.status === 404) {
+        setError(`No account found registered with "${email}". Please verify your email address.`);
+        setLoading(false);
+        return;
+      }
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Failed to dispatch reset request.');
+      }
+
+      const data = await res.json();
+      setNotice(data.message || `Password reset instructions have been sent to ${email}.`);
+      if (data.reset_link) {
+        setDevResetLink(data.reset_link);
+      }
+    } catch (err) {
+      console.error('Forgot password error:', err);
+      setError(err.message || 'Could not send reset email. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Handle Reset Password Submit
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    if (!newPassword || newPassword.length < 6) {
+      setError('Password must be at least 6 characters long.');
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match. Please re-enter.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch(`${API}/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: resetToken,
+          new_password: newPassword,
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Password reset failed.');
+      }
+
+      const data = await res.json();
+      setNotice('✓ ' + (data.message || 'Password successfully updated!'));
+      setTimeout(() => {
+        setMode('signin');
+        setPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+      }, 1500);
+    } catch (err) {
+      console.error('Reset password error:', err);
+      setError(err.message || 'Invalid or expired password reset link.');
     } finally {
       setLoading(false);
     }
@@ -326,116 +409,131 @@ export default function AuthPage() {
           <span className="text-2xl font-extrabold text-gray-900 tracking-tight">PolicyGuard AP</span>
         </Link>
         <h2 className="mt-4 text-2xl font-bold tracking-tight text-gray-900">
-          {mode === 'signup' ? 'Create your enterprise workspace' : 'Sign in to your account'}
+          {mode === 'signup'
+            ? 'Create your enterprise workspace'
+            : mode === 'forgot'
+            ? 'Reset your password'
+            : mode === 'reset'
+            ? 'Set a new password'
+            : 'Sign in to your account'}
         </h2>
         <p className="mt-1 text-xs text-gray-500">
           {mode === 'signup'
             ? 'Start free with 50 invoices/month. No credit card required.'
+            : mode === 'forgot'
+            ? "Enter your work email address and we'll send you a password reset link."
+            : mode === 'reset'
+            ? 'Choose a strong password with at least 6 characters.'
             : 'Access your 3-way match dashboard, audit trail, and escalations.'}
         </p>
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
         <div className="bg-white py-8 px-6 shadow-xl rounded-2xl border border-gray-200 sm:px-10">
-          {/* Mode Switcher Tabs */}
-          <div className="flex border-b border-gray-200 mb-6">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signin');
-                setError(null);
-                setNotice(null);
-              }}
-              className={`flex-1 pb-3 text-sm font-semibold border-b-2 transition-all ${
-                mode === 'signin'
-                  ? 'border-brand-600 text-brand-700'
-                  : 'border-transparent text-gray-400 hover:text-gray-600'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signup');
-                setError(null);
-                setNotice(null);
-              }}
-              className={`flex-1 pb-3 text-sm font-semibold border-b-2 transition-all ${
-                mode === 'signup'
-                  ? 'border-brand-600 text-brand-700'
-                  : 'border-transparent text-gray-400 hover:text-gray-600'
-              }`}
-            >
-              Create Account
-            </button>
-          </div>
-
-          {/* ── Real Google OAuth Section ── */}
-          <div className="mb-2">
-            {googleClientId ? (
-              // When Client ID is configured, Google's official GIS button mounts here
-              <div className="w-full flex justify-center min-h-[42px] overflow-hidden rounded-xl border border-gray-200 shadow-xs">
-                <div ref={googleBtnContainerRef} className="w-full"></div>
-              </div>
-            ) : (
-              // When Client ID is not yet configured, button opens step-by-step GCP setup modal
+          {/* Mode Switcher Tabs (Only in signin & signup modes) */}
+          {(mode === 'signin' || mode === 'signup') && (
+            <div className="flex border-b border-gray-200 mb-6">
               <button
                 type="button"
-                onClick={() => setShowGcpModal(true)}
-                className="w-full py-2.5 px-4 border border-gray-300 rounded-xl text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 flex items-center justify-center gap-2 transition-all shadow-xs group"
+                onClick={() => {
+                  setMode('signin');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`flex-1 pb-3 text-sm font-semibold border-b-2 transition-all ${
+                  mode === 'signin'
+                    ? 'border-brand-600 text-brand-700'
+                    : 'border-transparent text-gray-400 hover:text-gray-600'
+                }`}
               >
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.05h3.9c2.28-2.1 3.64-5.2 3.64-9.15z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.9-3.05c-1.08.72-2.45 1.16-4.03 1.16-3.1 0-5.74-2.09-6.68-4.91H1.21v3.15C3.26 21.46 7.34 24 12 24z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.32 14.29c-.24-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.56H1.21C.44 8.09 0 9.8 0 12s.44 3.91 1.21 5.44l4.11-3.15z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.54 1.21 6.56l4.11 3.15c.94-2.82 3.58-4.96 6.68-4.96z"
-                  />
-                </svg>
-                <span>Continue with Google</span>
-                <span className="text-[10px] bg-blue-50 text-brand-700 font-bold px-1.5 py-0.5 rounded border border-blue-200 ml-auto group-hover:bg-blue-100">
-                  Connect GCP
-                </span>
+                Sign In
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signup');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`flex-1 pb-3 text-sm font-semibold border-b-2 transition-all ${
+                  mode === 'signup'
+                    ? 'border-brand-600 text-brand-700'
+                    : 'border-transparent text-gray-400 hover:text-gray-600'
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
+          )}
 
-            {googleClientId && (
-              <div className="flex justify-end mt-1">
+          {/* ── Real Google OAuth Section (Only in signin / signup) ── */}
+          {(mode === 'signin' || mode === 'signup') && (
+            <div className="mb-2">
+              {googleClientId ? (
+                // Google GIS official button container
+                <div className="w-full flex justify-center min-h-[42px] overflow-hidden rounded-xl border border-gray-200 shadow-xs">
+                  <div ref={googleBtnContainerRef} className="w-full"></div>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => setShowGcpModal(true)}
-                  className="text-[11px] text-gray-400 hover:text-brand-600 underline"
+                  onClick={() => setError('Google OAuth Client ID is not configured in .env yet.')}
+                  className="w-full py-2.5 px-4 border border-gray-300 rounded-xl text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 flex items-center justify-center gap-2 transition-all shadow-xs"
                 >
-                  Configure / Change GCP Client ID
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.05h3.9c2.28-2.1 3.64-5.2 3.64-9.15z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.9-3.05c-1.08.72-2.45 1.16-4.03 1.16-3.1 0-5.74-2.09-6.68-4.91H1.21v3.15C3.26 21.46 7.34 24 12 24z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.32 14.29c-.24-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.56H1.21C.44 8.09 0 9.8 0 12s.44 3.91 1.21 5.44l4.11-3.15z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.54 1.21 6.56l4.11 3.15c.94-2.82 3.58-4.96 6.68-4.96z"
+                    />
+                  </svg>
+                  <span>Continue with Google</span>
                 </button>
-              </div>
-            )}
-          </div>
+              )}
 
-          <div className="relative my-5">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-gray-200"></div>
+              <div className="relative my-5">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-gray-200"></div>
+                </div>
+                <div className="relative flex justify-center text-xs uppercase">
+                  <span className="bg-white px-2 text-gray-400 font-medium">Or continue with email</span>
+                </div>
+              </div>
             </div>
-            <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-white px-2 text-gray-400 font-medium">Or continue with email</span>
-            </div>
-          </div>
+          )}
 
           {notice && (
-            <div className="mb-4 p-3 bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl font-medium flex items-start gap-2">
-              <span className="text-base leading-none">💡</span>
+            <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl font-medium flex items-start gap-2">
+              <span className="text-base leading-none">✓</span>
               <div>{notice}</div>
+            </div>
+          )}
+
+          {devResetLink && (
+            <div className="mb-4 p-3 bg-blue-50 border border-blue-200 text-blue-900 text-xs rounded-xl font-medium space-y-1">
+              <div className="font-bold flex items-center gap-1">
+                <span>🔗</span> Password Reset Link (Instant Test):
+              </div>
+              <p className="text-[11px] text-blue-700">
+                Click below to open the password reset screen:
+              </p>
+              <a
+                href={devResetLink}
+                className="inline-block text-xs font-bold text-brand-600 hover:text-brand-800 underline break-all mt-1"
+              >
+                {devResetLink}
+              </a>
             </div>
           )}
 
@@ -445,80 +543,187 @@ export default function AuthPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === 'signup' && (
-              <>
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Company / Organization Name</label>
+          {/* ── Form: Sign In & Sign Up ── */}
+          {(mode === 'signin' || mode === 'signup') && (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Work Email Address</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@company.com"
+                  className="w-full px-3.5 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-gray-700">Password</label>
+                  {mode === 'signin' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('forgot');
+                        setError(null);
+                        setNotice(null);
+                        setDevResetLink(null);
+                      }}
+                      className="text-xs text-brand-600 hover:text-brand-700 font-semibold transition-colors"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+
+                <div className="relative">
                   <input
-                    type="text"
+                    type={showPassword ? 'text' : 'password'}
                     required
-                    value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="e.g. Ashvaka Industries Group"
-                    className="w-full px-3.5 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    className="w-full pl-3.5 pr-10 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all"
                   />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="e.g. Harshal Patil"
-                    className="w-full px-3.5 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Your Primary Role</label>
-                  <select
-                    value={role}
-                    onChange={(e) => setRole(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl bg-white focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all"
+                  {/* Eye Toggle Button */}
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 focus:outline-none p-1 cursor-pointer"
+                    title={showPassword ? 'Hide password' : 'Show password'}
                   >
-                    <option value="ap_manager">Accounts Payable (AP) Lead / Accountant</option>
-                    <option value="procurement">Procurement Head / Category Manager</option>
-                    <option value="controller">Financial Controller / CFO Office</option>
-                    <option value="it_admin">IT / ERP Administrator</option>
-                  </select>
+                    {showPassword ? (
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18" />
+                      </svg>
+                    ) : (
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                      </svg>
+                    )}
+                  </button>
                 </div>
-              </>
-            )}
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Work Email Address</label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@company.com"
-                className="w-full px-3.5 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all"
-              />
-            </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full mt-2 py-2.5 px-4 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl transition-all shadow-md shadow-brand-600/20 disabled:opacity-50 cursor-pointer"
+              >
+                {loading ? 'Please wait...' : mode === 'signup' ? 'Create Account & Continue →' : 'Sign In to Workspace →'}
+              </button>
+            </form>
+          )}
 
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Password</label>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••••"
-                className="w-full px-3.5 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none transition-all"
-              />
-            </div>
+          {/* ── Form: Forgot Password ── */}
+          {mode === 'forgot' && (
+            <form onSubmit={handleForgotPassword} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Enter Your Registered Email</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@company.com"
+                  className="w-full px-3.5 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none transition-all"
+                />
+              </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full mt-2 py-2.5 px-4 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl transition-all shadow-md shadow-brand-600/20 disabled:opacity-50 cursor-pointer"
-            >
-              {loading ? 'Please wait...' : mode === 'signup' ? 'Create Account & Continue →' : 'Sign In to Workspace →'}
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 px-4 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl transition-all shadow-md shadow-brand-600/20 disabled:opacity-50 cursor-pointer"
+              >
+                {loading ? 'Sending email...' : 'Send Password Reset Link →'}
+              </button>
+
+              <div className="text-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('signin');
+                    setError(null);
+                    setNotice(null);
+                  }}
+                  className="text-xs text-gray-500 hover:text-gray-800 font-semibold transition-colors"
+                >
+                  ← Back to Sign In
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ── Form: Set New Password (Reset) ── */}
+          {mode === 'reset' && (
+            <form onSubmit={handleResetPassword} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">New Password</label>
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    required
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="At least 6 characters"
+                    className="w-full pl-3.5 pr-10 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword(!showNewPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1"
+                  >
+                    {showNewPassword ? (
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18" />
+                      </svg>
+                    ) : (
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Confirm New Password</label>
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-type new password"
+                  className="w-full px-3.5 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 px-4 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl transition-all shadow-md shadow-brand-600/20 disabled:opacity-50 cursor-pointer"
+              >
+                {loading ? 'Updating password...' : 'Save Password & Sign In →'}
+              </button>
+
+              <div className="text-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('signin');
+                    setError(null);
+                    setNotice(null);
+                  }}
+                  className="text-xs text-gray-500 hover:text-gray-800 font-semibold transition-colors"
+                >
+                  ← Back to Sign In
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Quick Demo Bypass */}
           <div className="mt-6 pt-4 border-t border-gray-100 text-center">
@@ -531,106 +736,6 @@ export default function AuthPage() {
           </div>
         </div>
       </div>
-
-      {/* ── Google Cloud Platform (GCP) OAuth Setup & Connect Modal ── */}
-      {showGcpModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <div className="flex items-center gap-2">
-                <span className="text-xl">🌐</span>
-                <h3 className="text-sm font-bold text-gray-900">Configure Real Google OAuth 2.0</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowGcpModal(false)}
-                className="text-gray-400 hover:text-gray-600 text-sm p-1"
-              >
-                ✕
-              </button>
-            </div>
-
-            <p className="text-xs text-gray-600 mt-3 leading-relaxed">
-              To trigger the real Google Sign-In consent screen for yourself and your team, you need a <strong>Web Client ID</strong> from Google Cloud Console.
-            </p>
-
-            {/* Step-by-step guidance */}
-            <div className="mt-4 space-y-3 text-xs">
-              <div className="p-3 bg-slate-50 rounded-xl border border-gray-200">
-                <div className="font-bold text-gray-800 mb-1">1. Open Google Cloud Console</div>
-                <p className="text-gray-600 mb-2">
-                  Go to <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer" className="text-brand-600 font-bold underline">GCP Credentials Dashboard ↗</a>, click <strong>+ Create Credentials</strong> &gt; <strong>OAuth client ID</strong>.
-                </p>
-                <div className="text-[11px] text-gray-500">
-                  Select <em>Application type</em>: <strong>Web application</strong>.
-                </div>
-              </div>
-
-              <div className="p-3 bg-slate-50 rounded-xl border border-gray-200">
-                <div className="flex items-center justify-between mb-1">
-                  <div className="font-bold text-gray-800">2. Set Authorized JavaScript Origins</div>
-                  <button
-                    type="button"
-                    onClick={handleCopyOrigins}
-                    className="text-[11px] text-brand-600 font-bold hover:underline"
-                  >
-                    {copiedOrigin ? '✓ Copied!' : 'Copy Origins'}
-                  </button>
-                </div>
-                <p className="text-gray-600 mb-2">Under <em>Authorized JavaScript origins</em>, add both:</p>
-                <div className="space-y-1 font-mono text-[11px] text-gray-700 bg-white p-2 rounded-lg border border-gray-200">
-                  <div>http://localhost:5173</div>
-                  <div>https://policyguard-ap.vercel.app</div>
-                </div>
-              </div>
-
-              <div className="p-3 bg-brand-50/60 rounded-xl border border-brand-200">
-                <div className="font-bold text-brand-900 mb-1">3. Paste Your Client ID Here (Instant Test)</div>
-                <p className="text-brand-700 mb-2 text-[11px]">
-                  Paste the generated Client ID (ends with <code>.apps.googleusercontent.com</code>):
-                </p>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={inputClientId}
-                    onChange={(e) => setInputClientId(e.target.value)}
-                    placeholder="xxxxxxxxxxxx-xxxxxxxxxxxxxxxx.apps.googleusercontent.com"
-                    className="flex-1 px-3 py-2 text-xs border border-gray-300 rounded-lg outline-none bg-white focus:ring-2 focus:ring-brand-500 font-mono"
-                  />
-                  <button
-                    type="button"
-                    disabled={!inputClientId.trim()}
-                    onClick={handleSaveClientIdFromModal}
-                    className="px-3.5 py-2 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-lg text-xs disabled:opacity-50 cursor-pointer"
-                  >
-                    Save & Connect
-                  </button>
-                </div>
-              </div>
-
-              <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900">
-                <div className="font-bold mb-1">4. Permanent Deployment Setup</div>
-                <p className="text-[11px] leading-relaxed">
-                  Put this line in <code>frontend/.env</code> for local persistence, and add it to your <strong>Vercel Environment Variables</strong>:
-                </p>
-                <div className="mt-1 font-mono text-[11px] bg-white/80 p-2 rounded border border-amber-200 select-all">
-                  VITE_GOOGLE_CLIENT_ID=your_client_id_here.apps.googleusercontent.com
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-4 pt-3 border-t border-gray-100 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowGcpModal(false)}
-                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs rounded-xl"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

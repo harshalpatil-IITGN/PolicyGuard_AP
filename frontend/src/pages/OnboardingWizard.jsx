@@ -7,6 +7,8 @@ export default function OnboardingWizard() {
 
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [role, setRole] = useState('ap_manager');
   const [companyName, setCompanyName] = useState('Ashvaka Industries Group');
   const [industry, setIndustry] = useState('Infrastructure & Heavy Manufacturing');
   const [erpSystem, setErpSystem] = useState('SAP S/4HANA');
@@ -17,15 +19,28 @@ export default function OnboardingWizard() {
   const [policyType, setPolicyType] = useState('fin_ap_07'); // 'fin_ap_07' | 'custom'
 
   useEffect(() => {
-    const saved = localStorage.getItem('policyguard_company');
-    if (saved) setCompanyName(saved);
+    try {
+      const userSession = JSON.parse(localStorage.getItem('policyguard_user') || '{}');
+      if (userSession.fullName) setFullName(userSession.fullName);
+      else if (userSession.email) setFullName(userSession.email.split('@')[0].replace('.', ' ').replace(/\b\w/g, l => l.toUpperCase()));
+      
+      if (userSession.role) setRole(userSession.role);
+
+      const saved = localStorage.getItem('policyguard_company');
+      if (saved) setCompanyName(saved);
+      else if (userSession.companyName) setCompanyName(userSession.companyName);
+    } catch (e) {}
   }, []);
 
   const handleFinish = async () => {
     setSubmitting(true);
     const userSession = JSON.parse(localStorage.getItem('policyguard_user') || '{}');
+    const resolvedName = fullName.trim() || userSession.fullName || 'Enterprise User';
+    const resolvedRole = role || userSession.role || 'ap_manager';
+    const resolvedCompany = companyName.trim() || 'My Enterprise Corp';
+
     const payload = {
-      company_name: companyName,
+      company_name: resolvedCompany,
       industry,
       erp_system: erpSystem,
       currency,
@@ -33,8 +48,8 @@ export default function OnboardingWizard() {
       slack_channel: slackChannel,
       policy_type: policyType,
       email: userSession.email,
-      full_name: userSession.fullName,
-      role: userSession.role || 'ap_manager',
+      full_name: resolvedName,
+      role: resolvedRole,
       plan: userSession.plan || 'Starter Free',
     };
 
@@ -51,7 +66,14 @@ export default function OnboardingWizard() {
     } catch (err) {
       console.warn('Backend onboarding sync notice:', err);
     } finally {
-      localStorage.setItem('policyguard_company', companyName);
+      const updatedUser = {
+        ...userSession,
+        fullName: resolvedName,
+        role: resolvedRole,
+        companyName: resolvedCompany,
+      };
+      localStorage.setItem('policyguard_user', JSON.stringify(updatedUser));
+      localStorage.setItem('policyguard_company', resolvedCompany);
       localStorage.setItem('policyguard_onboarding', JSON.stringify(payload));
       setSubmitting(false);
       navigate('/app/dashboard');
@@ -92,17 +114,46 @@ export default function OnboardingWizard() {
           </div>
         </div>
 
-        {/* ── Step 1: Organization ── */}
+        {/* ── Step 1: Organization & User Profile ── */}
         {step === 1 && (
           <div className="bg-white p-6 sm:p-8 rounded-2xl border border-gray-200 shadow-lg space-y-5">
             <div>
-              <h2 className="text-xl font-bold text-gray-900">Tell us about your organization</h2>
+              <h2 className="text-xl font-bold text-gray-900">Workspace & Organization Profile</h2>
               <p className="text-xs text-gray-500 mt-1">
-                We'll configure the currency formats, delegation hierarchy, and plant locations.
+                Tell us about yourself and your company to customize your 3-way match policies and role-based permissions.
               </p>
             </div>
 
             <div className="space-y-4">
+              {/* User Identity */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Your Full Name</label>
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    className="w-full px-3.5 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-brand-500 outline-none"
+                    placeholder="e.g. Harshal Patil"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Your Primary Role</label>
+                  <select
+                    value={role}
+                    onChange={(e) => setRole(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl bg-white focus:ring-2 focus:ring-brand-500 outline-none"
+                  >
+                    <option value="ap_manager">Accounts Payable (AP) Lead / Accountant</option>
+                    <option value="procurement">Procurement Head / Category Manager</option>
+                    <option value="controller">Financial Controller / CFO Office</option>
+                    <option value="it_admin">IT / ERP Administrator</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Company Details */}
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">Company / Group Name</label>
                 <input

@@ -121,6 +121,16 @@ def init_tenant_tables():
                     FOREIGN KEY(tenant_id) REFERENCES tenants(id)
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS password_resets (
+                    id TEXT PRIMARY KEY,
+                    email TEXT NOT NULL,
+                    token TEXT UNIQUE NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    used INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL
+                )
+            """)
             # Ensure any missing columns are added gracefully
             cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
             if "password_hash" not in cols:
@@ -316,6 +326,76 @@ def authenticate_google_user(email: str, full_name: str, google_id: str) -> tupl
         "policy_type": "fin_ap_07"
     }
     return True, True, new_profile
+
+
+def create_password_reset(email: str) -> Optional[dict]:
+    """Generate a password reset token for a registered user with a 1-hour expiration."""
+    import uuid, datetime
+    init_tenant_tables()
+    user = get_user_by_email(email)
+    if not user:
+        return None
+
+    token = secrets.token_urlsafe(32)
+    reset_id = f"reset_{uuid.uuid4().hex[:8]}"
+    now = datetime.datetime.now(datetime.timezone.utc)
+    expires_at = (now + datetime.timedelta(hours=1)).isoformat()
+    now_iso = now.isoformat()
+
+    if ERP_DATA_SOURCE == "local":
+        with _get_db() as conn:
+            conn.execute("""
+                INSERT INTO password_resets (id, email, token, expires_at, used, created_at)
+                VALUES (?, ?, ?, ?, 0, ?)
+            """, (reset_id, email.strip().lower(), token, expires_at, now_iso))
+            conn.commit()
+
+    return {
+        "reset_id": reset_id,
+        "email": email.strip().lower(),
+        "token": token,
+        "expires_at": expires_at,
+        "full_name": user.get("full_name") or user.get("email", "").split("@")[0]
+    }
+
+
+def reset_password_with_token(token: str, new_password: str) -> tuple[bool, str]:
+    """Validate reset token and update user password."""
+    import datetime
+    init_tenant_tables()
+    if not token or not new_password:
+        return False, "INVALID_INPUT"
+
+    if ERP_DATA_SOURCE == "local":
+        with _get_db() as conn:
+            row = conn.execute("""
+                SELECT * FROM password_resets WHERE token = ? AND used = 0
+            """, (token.strip(),)).fetchone()
+
+            if not row:
+                return False, "TOKEN_NOT_FOUND_OR_USED"
+
+            reset_data = dict(row)
+            expires_at = datetime.datetime.fromisoformat(reset_data["expires_at"])
+            now = datetime.datetime.now(datetime.timezone.utc)
+            if now > expires_at:
+                return False, "TOKEN_EXPIRED"
+
+            email = reset_data["email"]
+            new_hash = _hash_password(new_password)
+
+            conn.execute("""
+                UPDATE users SET password_hash = ? WHERE LOWER(email) = LOWER(?)
+            """, (new_hash, email))
+
+            conn.execute("""
+                UPDATE password_resets SET used = 1 WHERE token = ?
+            """, (token.strip(),))
+
+            conn.commit()
+            return True, "SUCCESS"
+
+    return False, "DB_ERROR"
 
 
 def save_tenant_and_user(data: dict) -> dict:

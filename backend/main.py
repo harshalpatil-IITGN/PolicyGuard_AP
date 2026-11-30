@@ -36,6 +36,7 @@ from models.schemas import (
 )
 from services import airtable_client as at
 from services import audit_logger as audit
+from services import email_service
 from services import gemini_service as gemini
 from services import matching_engine as engine
 from services import slack_service as slack
@@ -460,6 +461,15 @@ class GoogleAuthRequest(BaseModel):
     credential: Optional[str] = None
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+
 class OnboardingPayload(BaseModel):
     company_name: str
     industry: Optional[str] = "Infrastructure & Heavy Manufacturing"
@@ -575,6 +585,75 @@ async def google_auth(req: GoogleAuthRequest):
         }
     except Exception as e:
         logger.exception("Error during Google authentication")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/auth/forgot-password")
+async def forgot_password(req: ForgotPasswordRequest):
+    """Generate password reset token and dispatch reset email."""
+    try:
+        clean_email = req.email.strip().lower()
+        reset_data = at.create_password_reset(clean_email)
+        if not reset_data:
+            raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
+
+        email_result = email_service.send_password_reset_email(
+            to_email=clean_email,
+            recipient_name=reset_data.get("full_name", "Enterprise User"),
+            reset_token=reset_data["token"]
+        )
+
+        audit.log_event(
+            "AUTH",
+            "PASSWORD_RESET_REQUEST",
+            "Success",
+            clean_email,
+            {"provider": email_result.get("provider")}
+        )
+
+        return {
+            "success": True,
+            "message": f"Password reset instructions have been sent to {clean_email}.",
+            "email_status": email_result.get("sent", True),
+            "provider": email_result.get("provider"),
+            "reset_link": email_result.get("reset_link")
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Error in forgot_password")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/auth/reset-password")
+async def reset_password(req: ResetPasswordRequest):
+    """Verify reset token and update user password."""
+    try:
+        if len(req.new_password.strip()) < 6:
+            raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+
+        success, code = at.reset_password_with_token(req.token, req.new_password)
+        if not success:
+            if code == "TOKEN_EXPIRED":
+                raise HTTPException(status_code=400, detail="Password reset link has expired. Please request a new one.")
+            raise HTTPException(status_code=400, detail="Invalid or already used password reset link.")
+
+        audit.log_event(
+            "AUTH",
+            "PASSWORD_RESET_SUCCESS",
+            "Success",
+            "user",
+            {"code": code}
+        )
+
+        return {
+            "success": True,
+            "message": "Password updated successfully. You can now sign in with your new password."
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Error in reset_password")
         raise HTTPException(status_code=500, detail=str(e))
 
 
