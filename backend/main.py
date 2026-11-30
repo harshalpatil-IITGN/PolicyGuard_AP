@@ -457,6 +457,7 @@ class GoogleAuthRequest(BaseModel):
     email: str
     full_name: Optional[str] = "Google User"
     google_id: Optional[str] = "google_oauth_verified"
+    credential: Optional[str] = None
 
 
 class OnboardingPayload(BaseModel):
@@ -538,6 +539,22 @@ async def register_new_user(req: RegisterRequest):
 async def google_auth(req: GoogleAuthRequest):
     """Authenticate or register user via Google identity."""
     try:
+        # If real Google ID token (JWT) is provided, verify it directly with Google
+        if req.credential:
+            try:
+                async with httpx.AsyncClient(timeout=6.0) as client:
+                    resp = await client.get(f"https://oauth2.googleapis.com/tokeninfo?id_token={req.credential}")
+                    if resp.status_code == 200:
+                        token_info = resp.json()
+                        req.email = token_info.get("email", req.email)
+                        req.full_name = token_info.get("name", req.full_name)
+                        req.google_id = token_info.get("sub", req.google_id)
+                        logger.info(f"Verified Google OAuth token for {req.email} (sub: {req.google_id})")
+                    else:
+                        logger.warning(f"Google tokeninfo response {resp.status_code}: {resp.text}")
+            except Exception as e:
+                logger.warning(f"Could not verify Google tokeninfo: {e}")
+
         success, is_new, profile = at.authenticate_google_user(
             email=req.email,
             full_name=req.full_name or "Google User",

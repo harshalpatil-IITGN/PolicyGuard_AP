@@ -40,6 +40,9 @@ SLACK_CHANNEL_ID: str = os.environ.get("SLACK_CHANNEL_ID", "")
 GEMINI_API_KEY: str = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODEL: str = os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest")
 
+# ── Google OAuth 2.0 ──────────────────────────────────────────────────────
+GOOGLE_CLIENT_ID: str = os.environ.get("GOOGLE_CLIENT_ID", "")
+
 # ── Business date ────────────────────────────────────────────────────────
 IST = timezone(timedelta(hours=5, minutes=30))
 _raw_biz_date = os.environ.get("BUSINESS_DATE", "2026-10-09T18:00:00+05:30")

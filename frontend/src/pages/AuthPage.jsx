@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 export default function AuthPage() {
@@ -14,14 +14,183 @@ export default function AuthPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
-  const [showGoogleModal, setShowGoogleModal] = useState(false);
-  const [customGoogleEmail, setCustomGoogleEmail] = useState('');
+
+  // Google OAuth Client ID resolution (from .env or localStorage test key)
+  const [googleClientId, setGoogleClientId] = useState(
+    import.meta.env.VITE_GOOGLE_CLIENT_ID || localStorage.getItem('policyguard_google_client_id') || ''
+  );
+  const [showGcpModal, setShowGcpModal] = useState(false);
+  const [inputClientId, setInputClientId] = useState('');
+  const [copiedOrigin, setCopiedOrigin] = useState(false);
+  const googleBtnContainerRef = useRef(null);
 
   useEffect(() => {
     if (searchParams.get('mode') === 'signup') {
       setMode('signup');
     }
   }, [searchParams]);
+
+  // Decode Google ID Token (JWT)
+  const parseGoogleJwt = (token) => {
+    try {
+      const base64Url = token.split('.')[1];
+      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+      const jsonPayload = decodeURIComponent(
+        window
+          .atob(base64)
+          .split('')
+          .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+          .join('')
+      );
+      return JSON.parse(jsonPayload);
+    } catch (e) {
+      console.error('Error decoding Google JWT:', e);
+      return null;
+    }
+  };
+
+  // Callback executed when the real Google OAuth consent popup completes
+  const handleGoogleCredentialResponse = async (response) => {
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+
+    try {
+      const idToken = response.credential;
+      if (!idToken) {
+        throw new Error('Google did not return an ID token.');
+      }
+
+      const payload = parseGoogleJwt(idToken);
+      if (!payload || !payload.email) {
+        throw new Error('Could not read user profile from Google ID token.');
+      }
+
+      const googleEmail = payload.email.toLowerCase();
+      const googleName = payload.name || googleEmail.split('@')[0];
+      const googleSub = payload.sub || 'google_user';
+
+      const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
+
+      const res = await fetch(`${API_BASE}/api/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: googleEmail,
+          full_name: googleName,
+          google_id: googleSub,
+          credential: idToken,
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error('Backend failed to verify or register Google account.');
+      }
+
+      const data = await res.json();
+      const profile = data.user || {};
+
+      localStorage.setItem(
+        'policyguard_user',
+        JSON.stringify({
+          email: profile.email || googleEmail,
+          fullName: profile.full_name || googleName,
+          role: profile.role || 'ap_manager',
+          plan: profile.plan || 'Starter Free',
+          userId: profile.user_id,
+          tenantId: profile.tenant_id,
+        })
+      );
+      localStorage.setItem('policyguard_company', profile.company_name || `${googleName}'s Enterprise`);
+
+      if (data.is_new) {
+        navigate('/onboarding');
+      } else {
+        localStorage.setItem(
+          'policyguard_onboarding',
+          JSON.stringify({
+            companyName: profile.company_name,
+            industry: profile.industry || 'Infrastructure & Heavy Manufacturing',
+            erpSystem: profile.erp_system || 'SAP S/4HANA',
+            currency: profile.currency || 'INR (₹)',
+            slackChannel: profile.slack_channel || '#supervity_proj_1',
+            policyType: profile.policy_type || 'fin_ap_07',
+            plan: profile.plan || 'Starter Free',
+          })
+        );
+        navigate('/app/dashboard');
+      }
+    } catch (err) {
+      console.error('Google Sign-In Error:', err);
+      setError(err.message || 'Google authentication failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Initialize official Google Identity Services (GIS)
+  useEffect(() => {
+    let checkInterval = null;
+
+    const setupGis = () => {
+      if (window.google?.accounts?.id && googleClientId) {
+        try {
+          window.google.accounts.id.initialize({
+            client_id: googleClientId,
+            callback: handleGoogleCredentialResponse,
+            auto_select: false,
+            cancel_on_tap_outside: true,
+          });
+
+          if (googleBtnContainerRef.current) {
+            googleBtnContainerRef.current.innerHTML = '';
+            window.google.accounts.id.renderButton(googleBtnContainerRef.current, {
+              type: 'standard',
+              theme: 'outline',
+              size: 'large',
+              text: 'continue_with',
+              shape: 'rectangular',
+              logo_alignment: 'left',
+              width: '100%',
+            });
+          }
+        } catch (e) {
+          console.error('GIS initialization error:', e);
+        }
+      }
+    };
+
+    if (window.google?.accounts?.id) {
+      setupGis();
+    } else {
+      checkInterval = setInterval(() => {
+        if (window.google?.accounts?.id) {
+          clearInterval(checkInterval);
+          setupGis();
+        }
+      }, 250);
+    }
+
+    return () => {
+      if (checkInterval) clearInterval(checkInterval);
+    };
+  }, [googleClientId]);
+
+  const handleSaveClientIdFromModal = () => {
+    if (!inputClientId.trim()) return;
+    const cleanId = inputClientId.trim();
+    localStorage.setItem('policyguard_google_client_id', cleanId);
+    setGoogleClientId(cleanId);
+    setShowGcpModal(false);
+    setNotice('✓ Google Client ID configured! Click the Google button to sign in.');
+  };
+
+  const handleCopyOrigins = () => {
+    const origins = `${window.location.origin}\nhttps://policyguard-ap.vercel.app`;
+    navigator.clipboard.writeText(origins);
+    setCopiedOrigin(true);
+    setTimeout(() => setCopiedOrigin(false), 2500);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -46,7 +215,7 @@ export default function AuthPage() {
         });
 
         if (res.status === 404) {
-          // Unrecognized user! Automatically switch to "Create Account" tab as requested
+          // Unrecognized user! Automatically switch to "Create Account" tab
           setMode('signup');
           setNotice(`No account found for "${email}". We've switched you to Create Account so you can register!`);
           setLoading(false);
@@ -67,7 +236,6 @@ export default function AuthPage() {
         const data = await res.json();
         const profile = data.user || data.tenant || {};
 
-        // Existing user successfully signed in -> persist session
         localStorage.setItem(
           'policyguard_user',
           JSON.stringify({
@@ -94,7 +262,6 @@ export default function AuthPage() {
           })
         );
 
-        // Redirect directly to dashboard (NOT to onboarding wizard!)
         navigate('/app/dashboard');
       } else {
         // mode === 'signup'
@@ -143,78 +310,11 @@ export default function AuthPage() {
         );
         localStorage.setItem('policyguard_company', companyName);
 
-        // New user goes to Onboarding Wizard to configure ERP & Slack
         navigate('/onboarding');
       }
     } catch (err) {
       console.error('Auth error:', err);
       setError(err.message || 'Unable to connect to authentication server.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGoogleAuthSelect = async (selectedEmail, selectedName) => {
-    setError(null);
-    setNotice(null);
-    setLoading(true);
-    setShowGoogleModal(false);
-
-    const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
-
-    try {
-      const res = await fetch(`${API_BASE}/api/auth/google`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: selectedEmail,
-          full_name: selectedName || selectedEmail.split('@')[0],
-          google_id: `g_${selectedEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
-        }),
-      });
-
-      if (!res.ok) {
-        throw new Error('Google OAuth service temporarily unavailable.');
-      }
-
-      const data = await res.json();
-      const profile = data.user || {};
-
-      localStorage.setItem(
-        'policyguard_user',
-        JSON.stringify({
-          email: profile.email,
-          fullName: profile.full_name,
-          role: profile.role || 'ap_manager',
-          plan: profile.plan || 'Starter Free',
-          userId: profile.user_id,
-          tenantId: profile.tenant_id,
-        })
-      );
-      localStorage.setItem('policyguard_company', profile.company_name || 'Ashvaka Global Enterprises');
-
-      if (data.is_new) {
-        // Brand new Google user -> Send to onboarding
-        navigate('/onboarding');
-      } else {
-        // Existing user -> Send directly to dashboard
-        localStorage.setItem(
-          'policyguard_onboarding',
-          JSON.stringify({
-            companyName: profile.company_name,
-            industry: profile.industry || 'Infrastructure & Heavy Manufacturing',
-            erpSystem: profile.erp_system || 'SAP S/4HANA',
-            currency: profile.currency || 'INR (₹)',
-            slackChannel: profile.slack_channel || '#supervity_proj_1',
-            policyType: profile.policy_type || 'fin_ap_07',
-            plan: profile.plan || 'Starter Free',
-          })
-        );
-        navigate('/app/dashboard');
-      }
-    } catch (err) {
-      console.error('Google auth error:', err);
-      setError(err.message || 'Failed to authenticate via Google.');
     } finally {
       setLoading(false);
     }
@@ -274,34 +374,59 @@ export default function AuthPage() {
             </button>
           </div>
 
-          {/* Social Google Auth */}
-          <button
-            type="button"
-            onClick={() => setShowGoogleModal(true)}
-            className="w-full py-2.5 px-4 border border-gray-300 rounded-xl text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 flex items-center justify-center gap-2 transition-colors shadow-sm"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24">
-              <path
-                fill="#4285F4"
-                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.05h3.9c2.28-2.1 3.64-5.2 3.64-9.15z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.9-3.05c-1.08.72-2.45 1.16-4.03 1.16-3.1 0-5.74-2.09-6.68-4.91H1.21v3.15C3.26 21.46 7.34 24 12 24z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.32 14.29c-.24-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.56H1.21C.44 8.09 0 9.8 0 12s.44 3.91 1.21 5.44l4.11-3.15z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.54 1.21 6.56l4.11 3.15c.94-2.82 3.58-4.96 6.68-4.96z"
-              />
-            </svg>
-            <span>Continue with Google</span>
-          </button>
+          {/* ── Real Google OAuth Section ── */}
+          <div className="mb-2">
+            {googleClientId ? (
+              // When Client ID is configured, Google's official GIS button mounts here
+              <div className="w-full flex justify-center min-h-[42px] overflow-hidden rounded-xl border border-gray-200 shadow-xs">
+                <div ref={googleBtnContainerRef} className="w-full"></div>
+              </div>
+            ) : (
+              // When Client ID is not yet configured, button opens step-by-step GCP setup modal
+              <button
+                type="button"
+                onClick={() => setShowGcpModal(true)}
+                className="w-full py-2.5 px-4 border border-gray-300 rounded-xl text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 flex items-center justify-center gap-2 transition-all shadow-xs group"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.05h3.9c2.28-2.1 3.64-5.2 3.64-9.15z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.9-3.05c-1.08.72-2.45 1.16-4.03 1.16-3.1 0-5.74-2.09-6.68-4.91H1.21v3.15C3.26 21.46 7.34 24 12 24z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.32 14.29c-.24-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.56H1.21C.44 8.09 0 9.8 0 12s.44 3.91 1.21 5.44l4.11-3.15z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.54 1.21 6.56l4.11 3.15c.94-2.82 3.58-4.96 6.68-4.96z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
+                <span className="text-[10px] bg-blue-50 text-brand-700 font-bold px-1.5 py-0.5 rounded border border-blue-200 ml-auto group-hover:bg-blue-100">
+                  Connect GCP
+                </span>
+              </button>
+            )}
 
-          <div className="relative my-6">
+            {googleClientId && (
+              <div className="flex justify-end mt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowGcpModal(true)}
+                  className="text-[11px] text-gray-400 hover:text-brand-600 underline"
+                >
+                  Configure / Change GCP Client ID
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="relative my-5">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-gray-200"></div>
             </div>
@@ -392,7 +517,7 @@ export default function AuthPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full mt-2 py-2.5 px-4 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl transition-all shadow-md shadow-brand-600/20 disabled:opacity-50"
+              className="w-full mt-2 py-2.5 px-4 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl transition-all shadow-md shadow-brand-600/20 disabled:opacity-50 cursor-pointer"
             >
               {loading ? 'Please wait...' : mode === 'signup' ? 'Create Account & Continue →' : 'Sign In to Workspace →'}
             </button>
@@ -410,88 +535,101 @@ export default function AuthPage() {
         </div>
       </div>
 
-      {/* ── Google Account Selector Modal ── */}
-      {showGoogleModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-gray-100 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between mb-4">
+      {/* ── Google Cloud Platform (GCP) OAuth Setup & Connect Modal ── */}
+      {showGcpModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2">
-                <svg className="w-5 h-5" viewBox="0 0 24 24">
-                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.05h3.9c2.28-2.1 3.64-5.2 3.64-9.15z"/>
-                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.9-3.05c-1.08.72-2.45 1.16-4.03 1.16-3.1 0-5.74-2.09-6.68-4.91H1.21v3.15C3.26 21.46 7.34 24 12 24z"/>
-                  <path fill="#FBBC05" d="M5.32 14.29c-.24-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.56H1.21C.44 8.09 0 9.8 0 12s.44 3.91 1.21 5.44l4.11-3.15z"/>
-                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.54 1.21 6.56l4.11 3.15c.94-2.82 3.58-4.96 6.68-4.96z"/>
-                </svg>
-                <h3 className="text-sm font-bold text-gray-900">Sign in with Google</h3>
+                <span className="text-xl">🌐</span>
+                <h3 className="text-sm font-bold text-gray-900">Configure Real Google OAuth 2.0</h3>
               </div>
               <button
-                onClick={() => setShowGoogleModal(false)}
+                type="button"
+                onClick={() => setShowGcpModal(false)}
                 className="text-gray-400 hover:text-gray-600 text-sm p-1"
               >
                 ✕
               </button>
             </div>
-            <p className="text-xs text-gray-500 mb-4">
-              Select an account to continue to PolicyGuard AP:
+
+            <p className="text-xs text-gray-600 mt-3 leading-relaxed">
+              To trigger the real Google Sign-In consent screen for yourself and your team, you need a <strong>Web Client ID</strong> from Google Cloud Console.
             </p>
 
-            <div className="space-y-2 mb-4">
-              {/* Account 1: Demo Executive (Existing) */}
-              <button
-                onClick={() => handleGoogleAuthSelect('demo.executive@enterprise.com', 'Alex Morgan')}
-                className="w-full text-left p-3 rounded-xl border border-gray-200 hover:border-brand-500 hover:bg-brand-50/40 transition-all flex items-center gap-3 group"
-              >
-                <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-xs">
-                  AM
+            {/* Step-by-step guidance */}
+            <div className="mt-4 space-y-3 text-xs">
+              <div className="p-3 bg-slate-50 rounded-xl border border-gray-200">
+                <div className="font-bold text-gray-800 mb-1">1. Open Google Cloud Console</div>
+                <p className="text-gray-600 mb-2">
+                  Go to <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer" className="text-brand-600 font-bold underline">GCP Credentials Dashboard ↗</a>, click <strong>+ Create Credentials</strong> &gt; <strong>OAuth client ID</strong>.
+                </p>
+                <div className="text-[11px] text-gray-500">
+                  Select <em>Application type</em>: <strong>Web application</strong>.
                 </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-xs font-bold text-gray-800 group-hover:text-brand-700">Alex Morgan</div>
-                  <div className="text-[11px] text-gray-500 truncate">demo.executive@enterprise.com</div>
-                </div>
-                <span className="text-[10px] bg-emerald-50 text-emerald-700 font-semibold px-2 py-0.5 rounded border border-emerald-200">
-                  Existing
-                </span>
-              </button>
+              </div>
 
-              {/* Account 2: Harshal Patil (New or existing) */}
-              <button
-                onClick={() => handleGoogleAuthSelect('harshal@enterprise.com', 'Harshal Patil')}
-                className="w-full text-left p-3 rounded-xl border border-gray-200 hover:border-brand-500 hover:bg-brand-50/40 transition-all flex items-center gap-3 group"
-              >
-                <div className="w-8 h-8 rounded-full bg-purple-100 text-purple-700 flex items-center justify-center font-bold text-xs">
-                  HP
+              <div className="p-3 bg-slate-50 rounded-xl border border-gray-200">
+                <div className="flex items-center justify-between mb-1">
+                  <div className="font-bold text-gray-800">2. Set Authorized JavaScript Origins</div>
+                  <button
+                    type="button"
+                    onClick={handleCopyOrigins}
+                    className="text-[11px] text-brand-600 font-bold hover:underline"
+                  >
+                    {copiedOrigin ? '✓ Copied!' : 'Copy Origins'}
+                  </button>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-xs font-bold text-gray-800 group-hover:text-brand-700">Harshal Patil</div>
-                  <div className="text-[11px] text-gray-500 truncate">harshal@enterprise.com</div>
+                <p className="text-gray-600 mb-2">Under <em>Authorized JavaScript origins</em>, add both:</p>
+                <div className="space-y-1 font-mono text-[11px] text-gray-700 bg-white p-2 rounded-lg border border-gray-200">
+                  <div>http://localhost:5173</div>
+                  <div>https://policyguard-ap.vercel.app</div>
                 </div>
-                <span className="text-[10px] bg-blue-50 text-brand-700 font-semibold px-2 py-0.5 rounded border border-blue-200">
-                  Google
-                </span>
-              </button>
+              </div>
+
+              <div className="p-3 bg-brand-50/60 rounded-xl border border-brand-200">
+                <div className="font-bold text-brand-900 mb-1">3. Paste Your Client ID Here (Instant Test)</div>
+                <p className="text-brand-700 mb-2 text-[11px]">
+                  Paste the generated Client ID (ends with <code>.apps.googleusercontent.com</code>):
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={inputClientId}
+                    onChange={(e) => setInputClientId(e.target.value)}
+                    placeholder="xxxxxxxxxxxx-xxxxxxxxxxxxxxxx.apps.googleusercontent.com"
+                    className="flex-1 px-3 py-2 text-xs border border-gray-300 rounded-lg outline-none bg-white focus:ring-2 focus:ring-brand-500 font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={!inputClientId.trim()}
+                    onClick={handleSaveClientIdFromModal}
+                    className="px-3.5 py-2 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-lg text-xs disabled:opacity-50 cursor-pointer"
+                  >
+                    Save & Connect
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900">
+                <div className="font-bold mb-1">4. Permanent Deployment Setup</div>
+                <p className="text-[11px] leading-relaxed">
+                  Put this line in <code>frontend/.env</code> for local persistence, and add it to your <strong>Vercel Environment Variables</strong>:
+                </p>
+                <div className="mt-1 font-mono text-[11px] bg-white/80 p-2 rounded border border-amber-200 select-all">
+                  VITE_GOOGLE_CLIENT_ID=your_client_id_here.apps.googleusercontent.com
+                </div>
+              </div>
             </div>
 
-            {/* Custom Google Account input */}
-            <div className="pt-3 border-t border-gray-100">
-              <label className="block text-[11px] font-semibold text-gray-600 mb-1">
-                Or enter any Google work email:
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="email"
-                  value={customGoogleEmail}
-                  onChange={(e) => setCustomGoogleEmail(e.target.value)}
-                  placeholder="your.email@gmail.com"
-                  className="flex-1 px-3 py-1.5 text-xs border border-gray-300 rounded-lg outline-none focus:border-brand-500"
-                />
-                <button
-                  disabled={!customGoogleEmail.trim()}
-                  onClick={() => handleGoogleAuthSelect(customGoogleEmail.trim(), customGoogleEmail.split('@')[0])}
-                  className="px-3 py-1.5 bg-brand-600 text-white text-xs font-bold rounded-lg hover:bg-brand-700 disabled:opacity-40"
-                >
-                  Go
-                </button>
-              </div>
+            <div className="mt-4 pt-3 border-t border-gray-100 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowGcpModal(false)}
+                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs rounded-xl"
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>
