@@ -1,17 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { API } from '../config';
+import { fetchAndSyncProfile, loadStoredSession, saveSessionFromProfile } from '../utils/session';
 
 export default function OnboardingWizard() {
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState(null);
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState('ap_manager');
   const [companyName, setCompanyName] = useState('Ashvaka Industries Group');
   const [industry, setIndustry] = useState('Infrastructure & Heavy Manufacturing');
-  const [erpSystem, setErpSystem] = useState('SAP S/4HANA');
+  const [erpSystem, setErpSystem] = useState('SAP S/4HANA (MM/FI)');
   const [currency, setCurrency] = useState('INR (₹)');
   const [dataSource, setDataSource] = useState('mock'); // 'mock' | 'csv' | 'api'
   const [slackConnected, setSlackConnected] = useState(true);
@@ -19,24 +21,43 @@ export default function OnboardingWizard() {
   const [policyType, setPolicyType] = useState('fin_ap_07'); // 'fin_ap_07' | 'custom'
 
   useEffect(() => {
-    try {
-      const userSession = JSON.parse(localStorage.getItem('policyguard_user') || '{}');
-      if (userSession.fullName) setFullName(userSession.fullName);
-      else if (userSession.email) setFullName(userSession.email.split('@')[0].replace('.', ' ').replace(/\b\w/g, l => l.toUpperCase()));
-      
-      if (userSession.role) setRole(userSession.role);
+    const applySession = (session) => {
+      if (session?.user) {
+        if (session.user.fullName) setFullName(session.user.fullName);
+        else if (session.user.email) {
+          setFullName(session.user.email.split('@')[0].replace('.', ' ').replace(/\b\w/g, (l) => l.toUpperCase()));
+        }
+        if (session.user.role) setRole(session.user.role);
+      }
+      if (session?.onboarding) {
+        if (session.onboarding.companyName) setCompanyName(session.onboarding.companyName);
+        if (session.onboarding.industry) setIndustry(session.onboarding.industry);
+        if (session.onboarding.erpSystem) setErpSystem(session.onboarding.erpSystem);
+        if (session.onboarding.currency) setCurrency(session.onboarding.currency);
+        if (session.onboarding.dataSource) setDataSource(session.onboarding.dataSource);
+        if (session.onboarding.slackChannel) setSlackChannel(session.onboarding.slackChannel);
+        if (session.onboarding.policyType) setPolicyType(session.onboarding.policyType);
+      } else if (session?.companyName) {
+        setCompanyName(session.companyName);
+      }
+    };
 
-      const saved = localStorage.getItem('policyguard_company');
-      if (saved) setCompanyName(saved);
-      else if (userSession.companyName) setCompanyName(userSession.companyName);
-    } catch (e) {}
+    const stored = loadStoredSession();
+    applySession(stored);
+
+    if (stored.user?.email) {
+      fetchAndSyncProfile(API, stored.user.email).then((synced) => {
+        if (synced) applySession(synced);
+      });
+    }
   }, []);
 
   const handleFinish = async () => {
     setSubmitting(true);
-    const userSession = JSON.parse(localStorage.getItem('policyguard_user') || '{}');
-    const resolvedName = fullName.trim() || userSession.fullName || 'Enterprise User';
-    const resolvedRole = role || userSession.role || 'ap_manager';
+    setSaveError(null);
+    const { user: userSession } = loadStoredSession();
+    const resolvedName = fullName.trim() || userSession?.fullName || 'Enterprise User';
+    const resolvedRole = role || userSession?.role || 'ap_manager';
     const resolvedCompany = companyName.trim() || 'My Enterprise Corp';
 
     const payload = {
@@ -47,10 +68,10 @@ export default function OnboardingWizard() {
       data_source: dataSource,
       slack_channel: slackChannel,
       policy_type: policyType,
-      email: userSession.email,
+      email: userSession?.email,
       full_name: resolvedName,
       role: resolvedRole,
-      plan: userSession.plan || 'Starter Free',
+      plan: userSession?.plan || 'Starter Free',
     };
 
     try {
@@ -59,24 +80,21 @@ export default function OnboardingWizard() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      if (res.ok) {
-        const data = await res.json();
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText || 'Failed to save workspace configuration to database.');
+      }
+      const data = await res.json();
+      if (data.tenant) {
         localStorage.setItem('policyguard_tenant', JSON.stringify(data.tenant));
       }
-    } catch (err) {
-      console.warn('Backend onboarding sync notice:', err);
-    } finally {
-      const updatedUser = {
-        ...userSession,
-        fullName: resolvedName,
-        role: resolvedRole,
-        companyName: resolvedCompany,
-      };
-      localStorage.setItem('policyguard_user', JSON.stringify(updatedUser));
-      localStorage.setItem('policyguard_company', resolvedCompany);
-      localStorage.setItem('policyguard_onboarding', JSON.stringify(payload));
-      setSubmitting(false);
+      saveSessionFromProfile({ ...payload, ...(data.tenant || {}) }, { includeOnboarding: true });
       navigate('/app/dashboard');
+    } catch (err) {
+      console.error('Backend onboarding sync error:', err);
+      setSaveError('Could not persist settings to database. Please ensure the backend is running and try again.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -408,6 +426,12 @@ export default function OnboardingWizard() {
                 </div>
               </label>
             </div>
+
+            {saveError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-medium">
+                {saveError}
+              </div>
+            )}
 
             <div className="pt-4 flex justify-between">
               <button

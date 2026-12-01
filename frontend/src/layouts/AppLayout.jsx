@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, Link, Outlet, useLocation } from 'react-router-dom';
+import { API } from '../config';
+import { clearSession, fetchAndSyncProfile, loadStoredSession } from '../utils/session';
 
 const NAV_ITEMS = [
   { to: '/app/dashboard', label: 'Dashboard', icon: '📊' },
@@ -15,15 +17,10 @@ export default function AppLayout() {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
 
   useEffect(() => {
-    try {
-      const savedCompany = localStorage.getItem('policyguard_company');
-      if (savedCompany) setCompanyName(savedCompany);
-
-      const savedUser = localStorage.getItem('policyguard_user');
-      if (savedUser) {
-        setUser(JSON.parse(savedUser));
+    const applyState = (session) => {
+      if (session.user) {
+        setUser(session.user);
       } else {
-        // Fallback default user so header and profile always render cleanly
         setUser({
           fullName: 'Harshal Patil',
           email: 'admin@ashvaka.com',
@@ -32,29 +29,37 @@ export default function AppLayout() {
         });
       }
 
-      const savedOnboarding = localStorage.getItem('policyguard_onboarding');
-      if (savedOnboarding) {
-        setOnboarding(JSON.parse(savedOnboarding));
+      if (session.onboarding) {
+        setOnboarding(session.onboarding);
+        setCompanyName(session.onboarding.companyName || session.companyName);
       } else {
+        setCompanyName(session.companyName);
         setOnboarding({
-          companyName: savedCompany || 'Ashvaka Industries Group',
+          companyName: session.companyName,
           industry: 'Infrastructure & Heavy Manufacturing',
-          erpSystem: 'SAP S/4HANA',
+          erpSystem: 'SAP S/4HANA (MM/FI)',
           currency: 'INR (₹)',
+          dataSource: 'mock',
           slackChannel: '#supervity_proj_1',
-          policyType: 'FIN-AP-07 v3.2',
+          policyType: 'fin_ap_07',
           plan: 'Starter Free',
         });
       }
-    } catch (e) {
-      console.warn('Error reading stored session:', e);
+    };
+
+    const stored = loadStoredSession();
+    applyState(stored);
+
+    // Always pull latest saved onboarding/profile fields directly from backend DB
+    if (stored.user?.email) {
+      fetchAndSyncProfile(API, stored.user.email).then((synced) => {
+        if (synced) applyState(synced);
+      });
     }
   }, [location]);
 
   const handleSignOut = () => {
-    localStorage.removeItem('policyguard_user');
-    localStorage.removeItem('policyguard_company');
-    localStorage.removeItem('policyguard_onboarding');
+    clearSession();
     window.location.href = '/auth';
   };
 
@@ -71,6 +76,29 @@ export default function AppLayout() {
         return 'Accounts Payable (AP) Lead';
     }
   };
+
+  const getDataSourceLabel = (src) => {
+    switch (src) {
+      case 'csv':
+        return 'Custom CSV Extracts';
+      case 'api':
+        return 'Live ERP API Connector';
+      case 'mock':
+      default:
+        return 'Sandbox ERP Data';
+    }
+  };
+
+  const getPolicyLabel = (policyType) => {
+    if (!policyType || policyType === 'fin_ap_07') return 'FIN-AP-07 v3.2 (Strict)';
+    if (policyType === 'custom') return 'Custom Category & Band Tolerances';
+    return policyType;
+  };
+
+  const activePolicyShort =
+    !onboarding?.policyType || onboarding.policyType === 'fin_ap_07'
+      ? 'FIN-AP-07 v3.2'
+      : 'Custom Policy';
 
   const userInitial = (user?.fullName || user?.email || 'U')[0].toUpperCase();
 
@@ -89,7 +117,7 @@ export default function AppLayout() {
 
           <div className="flex items-center gap-2 sm:gap-3 text-xs text-blue-200">
             <span className="hidden md:inline font-medium text-white/90">
-              {companyName} • FIN-AP-07 v3.2
+              {companyName} • {activePolicyShort}
             </span>
 
             {/* Sandbox Quick Link */}
@@ -245,10 +273,17 @@ export default function AppLayout() {
                     </span>
                   </div>
 
-                  <div className="flex justify-between items-start text-xs">
+                  <div className="flex justify-between items-start text-xs border-b border-gray-200/60 pb-2">
                     <span className="text-gray-500 font-medium">Base Currency:</span>
                     <span className="font-bold text-gray-900">
                       {onboarding?.currency || 'INR (₹)'}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between items-start text-xs">
+                    <span className="text-gray-500 font-medium">Data Source:</span>
+                    <span className="font-semibold text-gray-800 text-right">
+                      {getDataSourceLabel(onboarding?.dataSource)}
                     </span>
                   </div>
                 </div>
@@ -262,10 +297,8 @@ export default function AppLayout() {
                 <div className="bg-slate-50 rounded-2xl p-4 border border-gray-200 space-y-3 text-xs">
                   <div className="flex justify-between items-center border-b border-gray-200/60 pb-2">
                     <span className="text-gray-500 font-medium">Policy Standard:</span>
-                    <span className="font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      {onboarding?.policyType === 'fin_ap_07' || !onboarding?.policyType
-                        ? 'FIN-AP-07 v3.2 (Strict)'
-                        : onboarding?.policyType}
+                    <span className="font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 text-right">
+                      {getPolicyLabel(onboarding?.policyType)}
                     </span>
                   </div>
 

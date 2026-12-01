@@ -155,7 +155,7 @@ def get_user_by_email(email: str) -> Optional[dict]:
                 SELECT u.id as user_id, u.email, u.full_name, u.role, u.password_hash, u.google_id,
                        u.created_at as user_created_at,
                        t.id as tenant_id, t.name as company_name, t.industry, t.erp_system,
-                       t.currency, t.slack_channel, t.policy_type, t.plan
+                       t.currency, t.data_source, t.slack_channel, t.policy_type, t.plan
                 FROM users u
                 LEFT JOIN tenants t ON u.tenant_id = t.id
                 WHERE LOWER(u.email) = LOWER(?)
@@ -237,8 +237,9 @@ def register_user(data: dict) -> dict:
         "role": role,
         "plan": data.get("plan", "Starter Free"),
         "industry": data.get("industry", "Infrastructure & Heavy Manufacturing"),
-        "erp_system": data.get("erp_system", "SAP S/4HANA"),
+        "erp_system": data.get("erp_system", "SAP S/4HANA (MM/FI)"),
         "currency": data.get("currency", "INR (₹)"),
+        "data_source": data.get("data_source", "mock"),
         "slack_channel": data.get("slack_channel", "#supervity_proj_1"),
         "policy_type": data.get("policy_type", "fin_ap_07")
     }
@@ -333,8 +334,9 @@ def authenticate_google_user(email: str, full_name: str, google_id: str) -> tupl
         "role": "ap_manager",
         "plan": "Starter Free",
         "industry": "Infrastructure & Heavy Manufacturing",
-        "erp_system": "SAP S/4HANA",
+        "erp_system": "SAP S/4HANA (MM/FI)",
         "currency": "INR (₹)",
+        "data_source": "mock",
         "slack_channel": "#supervity_proj_1",
         "policy_type": "fin_ap_07"
     }
@@ -481,6 +483,12 @@ def save_tenant_and_user(data: dict) -> dict:
         "email": email,
         "full_name": full_name,
         "role": role,
+        "industry": data.get("industry", "Infrastructure & Heavy Manufacturing"),
+        "erp_system": data.get("erp_system", "SAP S/4HANA (MM/FI)"),
+        "currency": data.get("currency", "INR (₹)"),
+        "data_source": data.get("data_source", "mock"),
+        "slack_channel": data.get("slack_channel", "#supervity_proj_1"),
+        "policy_type": data.get("policy_type", "fin_ap_07"),
         "plan": data.get("plan", "Starter Free")
     }
 
@@ -492,7 +500,9 @@ def get_current_tenant() -> dict:
         with _get_db() as conn:
             row = conn.execute("SELECT * FROM tenants ORDER BY created_at DESC LIMIT 1").fetchone()
             if row:
-                return dict(row)
+                res = dict(row)
+                res.setdefault("company_name", res.get("name"))
+                return res
     return {
         "id": "default_tenant",
         "name": "Ashvaka Industries Group",

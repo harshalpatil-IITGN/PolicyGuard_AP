@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { API } from '../config';
+import { saveSessionFromProfile } from '../utils/session';
 
 export default function AuthPage() {
   const [searchParams] = useSearchParams();
@@ -117,35 +118,19 @@ export default function AuthPage() {
       const data = await res.json();
       const profile = data.user || {};
 
-      localStorage.setItem(
-        'policyguard_user',
-        JSON.stringify({
-          email: profile.email || googleEmail,
-          fullName: profile.full_name || googleName,
-          role: profile.role || 'ap_manager',
-          plan: profile.plan || 'Starter Free',
-          userId: profile.user_id,
-          tenantId: profile.tenant_id,
-        })
+      saveSessionFromProfile(
+        {
+          email: googleEmail,
+          full_name: googleName,
+          ...profile,
+        },
+        { includeOnboarding: !data.is_new }
       );
-      localStorage.setItem('policyguard_company', profile.company_name || `${googleName}'s Enterprise`);
 
       if (data.is_new) {
         // Send to onboarding wizard so they can configure their company & ERP
         navigate('/onboarding');
       } else {
-        localStorage.setItem(
-          'policyguard_onboarding',
-          JSON.stringify({
-            companyName: profile.company_name,
-            industry: profile.industry || 'Infrastructure & Heavy Manufacturing',
-            erpSystem: profile.erp_system || 'SAP S/4HANA',
-            currency: profile.currency || 'INR (₹)',
-            slackChannel: profile.slack_channel || '#supervity_proj_1',
-            policyType: profile.policy_type || 'fin_ap_07',
-            plan: profile.plan || 'Starter Free',
-          })
-        );
         navigate('/app/dashboard');
       }
     } catch (err) {
@@ -260,32 +245,7 @@ export default function AuthPage() {
         const data = await res.json();
         const profile = data.user || data.tenant || {};
 
-        localStorage.setItem(
-          'policyguard_user',
-          JSON.stringify({
-            email: profile.email || email,
-            fullName: profile.full_name || email.split('@')[0],
-            role: profile.role || 'ap_manager',
-            plan: profile.plan || 'Starter Free',
-            userId: profile.user_id,
-            tenantId: profile.tenant_id,
-          })
-        );
-        localStorage.setItem('policyguard_company', profile.company_name || 'My Enterprise Corp');
-        localStorage.setItem(
-          'policyguard_onboarding',
-          JSON.stringify({
-            companyName: profile.company_name || 'My Enterprise Corp',
-            industry: profile.industry || 'Infrastructure & Heavy Manufacturing',
-            erpSystem: profile.erp_system || 'SAP S/4HANA',
-            currency: profile.currency || 'INR (₹)',
-            slackChannel: profile.slack_channel || '#supervity_proj_1',
-            policyType: profile.policy_type || 'fin_ap_07',
-            plan: profile.plan || 'Starter Free',
-            completedAt: new Date().toISOString(),
-          })
-        );
-
+        saveSessionFromProfile({ email, ...profile }, { includeOnboarding: true });
         navigate('/app/dashboard');
       } else {
         // mode === 'signup'
@@ -312,18 +272,7 @@ export default function AuthPage() {
         const data = await res.json();
         const profile = data.user || {};
 
-        localStorage.setItem(
-          'policyguard_user',
-          JSON.stringify({
-            email: profile.email || email,
-            fullName: profile.full_name || email.split('@')[0],
-            role: profile.role || 'ap_manager',
-            plan: 'Starter Free',
-            userId: profile.user_id,
-            tenantId: profile.tenant_id,
-          })
-        );
-        localStorage.setItem('policyguard_company', profile.company_name || 'My Enterprise Corp');
+        saveSessionFromProfile({ email, ...profile }, { includeOnboarding: false });
 
         // Forward new account to onboarding to configure Name, Role, Company, and ERP!
         navigate('/onboarding');
