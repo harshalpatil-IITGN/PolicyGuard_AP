@@ -13,13 +13,17 @@ import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
+import httpx
 import config  # Ensures backend/.env is loaded into os.environ
 
 logger = logging.getLogger("policyguard.email")
 
 
 def send_password_reset_email(to_email: str, recipient_name: str, reset_token: str) -> dict:
-    """Send password reset email to recipient."""
+    """Send password reset email via Resend HTTPS API (recommended for cloud) or SMTP."""
+    resend_api_key = os.environ.get("RESEND_API_KEY", "").strip()
+    resend_from = os.environ.get("RESEND_FROM_EMAIL", "PolicyGuard AP <onboarding@resend.dev>").strip()
+
     smtp_host = os.environ.get("SMTP_HOST", "")
     smtp_port = int(os.environ.get("SMTP_PORT", 587))
     smtp_user = os.environ.get("SMTP_USER", "")
@@ -67,7 +71,52 @@ def send_password_reset_email(to_email: str, recipient_name: str, reset_token: s
     </html>
     """
 
-    # If SMTP is configured with real credentials, send the real email
+    # 1. Preferred: Resend HTTPS API (Port 443 — works on Render Free Tier & zero personal email needed)
+    if resend_api_key:
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.post(
+                    "https://api.resend.com/emails",
+                    headers={
+                        "Authorization": f"Bearer {resend_api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "from": resend_from,
+                        "to": [to_email],
+                        "subject": subject,
+                        "html": html_content,
+                    },
+                )
+            if resp.status_code in (200, 201):
+                logger.info(f"Password reset email sent via Resend API to {to_email}")
+                return {
+                    "sent": True,
+                    "provider": "resend",
+                    "message": f"Password reset email dispatched to {to_email}",
+                }
+            err_msg = resp.text
+            try:
+                err_msg = resp.json().get("message") or resp.text
+            except Exception:
+                pass
+            logger.error(f"Resend API error ({resp.status_code}): {err_msg}")
+            return {
+                "sent": False,
+                "provider": "resend_error",
+                "error": err_msg,
+                "message": f"Resend delivery failed: {err_msg}",
+            }
+        except Exception as e:
+            logger.error(f"Failed to call Resend API: {e}")
+            return {
+                "sent": False,
+                "provider": "resend_error",
+                "error": str(e),
+                "message": f"Resend delivery failed: {e}",
+            }
+
+    # 2. Fallback: SMTP (Local dev / paid VMs where port 587/465 is open)
     if smtp_host and smtp_user and smtp_password:
         try:
             msg = MIMEMultipart("alternative")
@@ -77,11 +126,11 @@ def send_password_reset_email(to_email: str, recipient_name: str, reset_token: s
             msg.attach(MIMEText(html_content, "html"))
 
             if smtp_port == 465:
-                with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=10) as server:
+                with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=30) as server:
                     server.login(smtp_user, smtp_password)
                     server.sendmail(smtp_from_email, [to_email], msg.as_string())
             else:
-                with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
+                with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
                     server.starttls()
                     server.login(smtp_user, smtp_password)
                     server.sendmail(smtp_from_email, [to_email], msg.as_string())
