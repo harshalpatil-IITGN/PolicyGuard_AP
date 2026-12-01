@@ -34,6 +34,8 @@ export default function AuthPage() {
     import.meta.env.VITE_GOOGLE_CLIENT_ID || localStorage.getItem('policyguard_google_client_id') || ''
   );
   const googleBtnContainerRef = useRef(null);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   useEffect(() => {
     if (searchParams.get('reset_token')) {
@@ -83,6 +85,7 @@ export default function AuthPage() {
       const googleEmail = payload.email.toLowerCase();
       const googleName = payload.name || googleEmail.split('@')[0];
       const googleSub = payload.sub || 'google_user';
+      const activeMode = modeRef.current === 'signup' ? 'signup' : 'signin';
 
       const res = await fetch(`${API}/auth/google`, {
         method: 'POST',
@@ -92,8 +95,20 @@ export default function AuthPage() {
           full_name: googleName,
           google_id: googleSub,
           credential: idToken,
+          mode: activeMode,
         }),
       });
+
+      if (res.status === 404) {
+        // Brand new Google user clicked Sign In -> redirect them to Create Account tab
+        setMode('signup');
+        setEmail(googleEmail);
+        setNotice(
+          `No account found for "${googleEmail}". We've switched you to Create Account — click "Continue with Google" again or set a password below to register!`
+        );
+        setLoading(false);
+        return;
+      }
 
       if (!res.ok) {
         throw new Error('Backend failed to verify or register Google account.');
@@ -141,35 +156,48 @@ export default function AuthPage() {
     }
   };
 
-  // Initialize official Google Identity Services (GIS)
+  // Always keep latest callback accessible without re-calling google.accounts.id.initialize()
   useEffect(() => {
+    window.__policyguardGisCallback = handleGoogleCredentialResponse;
+  });
+
+  // Initialize official Google Identity Services (GIS) once & render button cleanly
+  useEffect(() => {
+    if (!googleClientId || (mode !== 'signin' && mode !== 'signup')) {
+      return;
+    }
+
     let checkInterval = null;
 
     const setupGis = () => {
-      if (window.google?.accounts?.id && googleClientId) {
-        try {
+      if (!window.google?.accounts?.id) return;
+      try {
+        if (window.__policyguardGisInitId !== googleClientId) {
           window.google.accounts.id.initialize({
             client_id: googleClientId,
-            callback: handleGoogleCredentialResponse,
+            callback: (resp) => window.__policyguardGisCallback?.(resp),
             auto_select: false,
             cancel_on_tap_outside: true,
           });
-
-          if (googleBtnContainerRef.current) {
-            googleBtnContainerRef.current.innerHTML = '';
-            window.google.accounts.id.renderButton(googleBtnContainerRef.current, {
-              type: 'standard',
-              theme: 'outline',
-              size: 'large',
-              text: 'continue_with',
-              shape: 'rectangular',
-              logo_alignment: 'left',
-              width: '100%',
-            });
-          }
-        } catch (e) {
-          console.error('GIS initialization error:', e);
+          window.__policyguardGisInitId = googleClientId;
         }
+
+        if (googleBtnContainerRef.current) {
+          const parentWidth = googleBtnContainerRef.current.parentElement?.clientWidth || 360;
+          const btnWidth = Math.min(400, Math.max(240, Math.floor(parentWidth)));
+          googleBtnContainerRef.current.innerHTML = '';
+          window.google.accounts.id.renderButton(googleBtnContainerRef.current, {
+            type: 'standard',
+            theme: 'outline',
+            size: 'large',
+            text: 'continue_with',
+            shape: 'rectangular',
+            logo_alignment: 'left',
+            width: btnWidth,
+          });
+        }
+      } catch (e) {
+        console.error('GIS initialization error:', e);
       }
     };
 
@@ -187,7 +215,7 @@ export default function AuthPage() {
     return () => {
       if (checkInterval) clearInterval(checkInterval);
     };
-  }, [googleClientId]);
+  }, [googleClientId, mode]);
 
   // Handle Sign In & Sign Up
   const handleSubmit = async (e) => {
@@ -471,8 +499,8 @@ export default function AuthPage() {
             <div className="mb-2">
               {googleClientId ? (
                 // Google GIS official button container
-                <div className="w-full flex justify-center min-h-[42px] overflow-hidden rounded-xl border border-gray-200 shadow-xs">
-                  <div ref={googleBtnContainerRef} className="w-full"></div>
+                <div className="w-full flex justify-center min-h-[44px]">
+                  <div ref={googleBtnContainerRef} className="flex justify-center"></div>
                 </div>
               ) : (
                 <button

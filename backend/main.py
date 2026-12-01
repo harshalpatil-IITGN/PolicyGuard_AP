@@ -460,6 +460,7 @@ class GoogleAuthRequest(BaseModel):
     full_name: Optional[str] = "Google User"
     google_id: Optional[str] = "google_oauth_verified"
     credential: Optional[str] = None
+    mode: Optional[str] = "signup"
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -566,6 +567,18 @@ async def google_auth(req: GoogleAuthRequest):
             except Exception as e:
                 logger.warning(f"Could not verify Google tokeninfo: {e}")
 
+        if (req.mode or "signup").lower() == "signin":
+            existing_user = at.get_user_by_email(req.email)
+            if not existing_user:
+                raise HTTPException(
+                    status_code=404,
+                    detail={
+                        "code": "USER_NOT_FOUND",
+                        "email": req.email.strip().lower(),
+                        "full_name": req.full_name,
+                    },
+                )
+
         success, is_new, profile = at.authenticate_google_user(
             email=req.email,
             full_name=req.full_name or "Google User",
@@ -584,6 +597,8 @@ async def google_auth(req: GoogleAuthRequest):
             "user": profile,
             "tenant": profile
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception("Error during Google authentication")
         raise HTTPException(status_code=500, detail=str(e))
