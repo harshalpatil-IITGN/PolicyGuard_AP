@@ -619,6 +619,12 @@ async def forgot_password(req: ForgotPasswordRequest):
             reset_token=reset_data["token"]
         )
 
+        if not email_result.get("sent"):
+            raise HTTPException(
+                status_code=503,
+                detail=email_result.get("message") or "Email delivery failed. Please check SMTP configuration.",
+            )
+
         audit.log_event(
             "AUTH",
             "PASSWORD_RESET_REQUEST",
@@ -629,10 +635,9 @@ async def forgot_password(req: ForgotPasswordRequest):
 
         return {
             "success": True,
-            "message": f"Password reset instructions have been sent to {clean_email}.",
-            "email_status": email_result.get("sent", True),
+            "message": f"Password reset email sent to {clean_email}. Please check your inbox (and spam folder).",
+            "email_status": True,
             "provider": email_result.get("provider"),
-            "reset_link": email_result.get("reset_link")
         }
     except HTTPException:
         raise

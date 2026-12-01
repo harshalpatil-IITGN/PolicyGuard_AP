@@ -28,7 +28,6 @@ export default function AuthPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
-  const [devResetLink, setDevResetLink] = useState(null);
 
   // Google OAuth Client ID resolution
   const [googleClientId] = useState(
@@ -290,7 +289,6 @@ export default function AuthPage() {
     e.preventDefault();
     setError(null);
     setNotice(null);
-    setDevResetLink(null);
 
     if (!email) {
       setError('Please enter your registered email address.');
@@ -317,10 +315,7 @@ export default function AuthPage() {
       }
 
       const data = await res.json();
-      setNotice(data.message || `Password reset instructions have been sent to ${email}.`);
-      if (data.reset_link) {
-        setDevResetLink(data.reset_link);
-      }
+      setNotice(data.message || `Password reset email sent to ${email}. Please check your inbox.`);
     } catch (err) {
       console.error('Forgot password error:', err);
       setError(err.message || 'Could not send reset email. Please try again.');
@@ -497,23 +492,6 @@ export default function AuthPage() {
             </div>
           )}
 
-          {devResetLink && (
-            <div className="mb-4 p-3 bg-blue-50 border border-blue-200 text-blue-900 text-xs rounded-xl font-medium space-y-1">
-              <div className="font-bold flex items-center gap-1">
-                <span>🔗</span> Password Reset Link (Instant Test):
-              </div>
-              <p className="text-[11px] text-blue-700">
-                Click below to open the password reset screen:
-              </p>
-              <a
-                href={devResetLink}
-                className="inline-block text-xs font-bold text-brand-600 hover:text-brand-800 underline break-all mt-1"
-              >
-                {devResetLink}
-              </a>
-            </div>
-          )}
-
           {error && (
             <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-medium">
               {error}
@@ -545,7 +523,6 @@ export default function AuthPage() {
                         setMode('forgot');
                         setError(null);
                         setNotice(null);
-                        setDevResetLink(null);
                       }}
                       className="text-xs text-brand-600 hover:text-brand-700 font-semibold transition-colors"
                     >
