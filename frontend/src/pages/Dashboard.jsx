@@ -1,9 +1,17 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { API } from '../config';
+import {
+  getTenantHeaders,
+  getWorkspaceMode,
+  loadStoredSession,
+  setWorkspaceMode as persistWorkspaceMode,
+} from '../utils/session';
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const [workspaceMode, setWorkspaceMode] = useState(getWorkspaceMode());
+  const { user, companyName } = loadStoredSession();
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(false);
   const [processing, setProcessing] = useState(null);
@@ -22,12 +30,15 @@ export default function Dashboard() {
   const [inspectData, setInspectData] = useState(null);
   const [inspectLoading, setInspectLoading] = useState(false);
 
-  // Fetch all invoices from backend
-  const fetchInvoices = async () => {
+  // Fetch all invoices from backend (scoped to active workspace mode)
+  const fetchInvoices = async (modeOverride = null) => {
     setLoading(true);
     setError(null);
+    const activeMode = modeOverride || workspaceMode;
     try {
-      const res = await fetch(`${API}/invoices`);
+      const res = await fetch(`${API}/invoices`, {
+        headers: getTenantHeaders(activeMode),
+      });
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
       setInvoices(data.invoices || []);
@@ -38,7 +49,17 @@ export default function Dashboard() {
     }
   };
 
-  useEffect(() => { fetchInvoices(); }, []);
+  useEffect(() => {
+    fetchInvoices(workspaceMode);
+  }, [workspaceMode]);
+
+  const handleSwitchWorkspace = (nextMode) => {
+    if (nextMode === workspaceMode) return;
+    persistWorkspaceMode(nextMode);
+    setWorkspaceMode(nextMode);
+    setResult(null);
+    setBatchResults(null);
+  };
 
   // Compute unique statuses present in data
   const uniqueStatuses = useMemo(() => {
@@ -128,7 +149,10 @@ export default function Dashboard() {
     setBatchResults(null);
     setError(null);
     try {
-      const res = await fetch(`${API}/invoices/process-all`, { method: 'POST' });
+      const res = await fetch(`${API}/invoices/process-all`, {
+        method: 'POST',
+        headers: getTenantHeaders(),
+      });
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
       setBatchResults(data);
@@ -163,7 +187,10 @@ export default function Dashboard() {
     setResettingAll(true);
     setError(null);
     try {
-      const res = await fetch(`${API}/invoices/reset-all`, { method: 'POST' });
+      const res = await fetch(`${API}/invoices/reset-all`, {
+        method: 'POST',
+        headers: getTenantHeaders(),
+      });
       if (!res.ok) throw new Error(await res.text());
       await fetchInvoices();
     } catch (e) {
@@ -254,7 +281,70 @@ export default function Dashboard() {
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      {/* ── Dual-Mode Workspace Switcher Banner ── */}
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3">
+          <div
+            className={`w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 ${
+              workspaceMode === 'company'
+                ? 'bg-emerald-100 text-emerald-700'
+                : 'bg-amber-100 text-amber-700'
+            }`}
+          >
+            {workspaceMode === 'company' ? '🏢' : '🧪'}
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-sm font-bold text-gray-900">
+                {workspaceMode === 'company'
+                  ? `${companyName} — Live Invoice Queue`
+                  : 'Showcase Sandbox Workspace'}
+              </span>
+              <span
+                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                  workspaceMode === 'company'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {workspaceMode === 'company' ? 'Tenant Isolated' : '213 Sample Invoices'}
+              </span>
+            </div>
+            <p className="text-xs text-gray-500 mt-0.5">
+              {workspaceMode === 'company'
+                ? `Showing invoices and PDFs isolated to ${companyName}${user?.tenantId ? ` (${user.tenantId})` : ''}.`
+                : 'Exploring preloaded enterprise ERP records & 4 demo walkthrough stories. Switch to My Enterprise Queue for your company’s own uploads.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-gray-200 self-start lg:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => handleSwitchWorkspace('sandbox')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              workspaceMode === 'sandbox'
+                ? 'bg-white text-gray-900 shadow-xs'
+                : 'text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            🧪 Showcase Sandbox
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchWorkspace('company')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              workspaceMode === 'company'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            🏢 My Enterprise Queue
+          </button>
+        </div>
+      </div>
+
       {/* ── Executive KPI Metrics Bar ── */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-200">
@@ -284,7 +374,8 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* ── Client Presentation Mode: Guided Story Showcase ── */}
+      {/* ── Mode A: Client Presentation Mode (Sandbox) vs. Mode B: Company Empty State ── */}
+      {workspaceMode === 'sandbox' ? (
       <div className="bg-gradient-to-br from-slate-900 to-brand-900 text-white rounded-2xl p-6 shadow-xl border border-blue-900 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10 pb-4">
           <div>
@@ -371,6 +462,37 @@ export default function Dashboard() {
           })}
         </div>
       </div>
+      ) : invoices.length === 0 && !loading && !error ? (
+        <div className="bg-white rounded-2xl border-2 border-dashed border-emerald-200 p-8 sm:p-10 text-center shadow-xs space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-3xl">
+            📄
+          </div>
+          <div className="max-w-md mx-auto space-y-1.5">
+            <h3 className="text-lg font-bold text-gray-900">
+              Your Enterprise Queue for {companyName} is Ready
+            </h3>
+            <p className="text-xs text-gray-500 leading-relaxed">
+              No invoices have been uploaded to your company queue yet. Upload a vendor PDF invoice to run Gemini AI extraction and 3-way matching, or switch back to Showcase Sandbox to explore 213 sample records.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => navigate('/app/upload')}
+              className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-md shadow-brand-600/20 transition-all cursor-pointer"
+            >
+              📄 Upload Vendor Invoice PDF →
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchWorkspace('sandbox')}
+              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-gray-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
+            >
+              🧪 Explore Showcase Sandbox
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* ── Search & Filter Controls ── */}
       <div className="space-y-4">
@@ -383,7 +505,7 @@ export default function Dashboard() {
           </div>
           <div className="flex flex-wrap gap-2">
             <button
-              onClick={fetchInvoices}
+              onClick={() => fetchInvoices()}
               disabled={loading}
               className="px-3.5 py-1.5 text-xs bg-white border border-gray-300 rounded-lg font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 transition-colors shadow-sm"
             >

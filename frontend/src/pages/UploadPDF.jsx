@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { API } from '../config';
+import { getTenantHeaders, getWorkspaceMode, loadStoredSession } from '../utils/session';
 
 export default function UploadPDF() {
   const [file, setFile] = useState(null);
@@ -7,6 +8,9 @@ export default function UploadPDF() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const [showRaw, setShowRaw] = useState(false);
+
+  const workspaceMode = getWorkspaceMode();
+  const { companyName } = loadStoredSession();
 
   const handleUpload = async (e) => {
     e.preventDefault();
@@ -21,6 +25,7 @@ export default function UploadPDF() {
     try {
       const res = await fetch(`${API}/invoices/upload-pdf`, {
         method: 'POST',
+        headers: getTenantHeaders(),
         body: formData,
       });
       if (!res.ok) {
@@ -56,7 +61,18 @@ export default function UploadPDF() {
   return (
     <div className="max-w-4xl space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-gray-900 tracking-tight">📄 Native PDF Invoice Ingestion</h2>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h2 className="text-xl font-bold text-gray-900 tracking-tight">📄 Native PDF Invoice Ingestion</h2>
+          <span
+            className={`px-2.5 py-1 text-xs font-bold rounded-full border ${
+              workspaceMode === 'company'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-amber-50 text-amber-800 border-amber-200'
+            }`}
+          >
+            {workspaceMode === 'company' ? `🏢 Queue: ${companyName}` : '🧪 Queue: Showcase Sandbox'}
+          </span>
+        </div>
         <p className="text-sm text-gray-500 mt-1">
           Upload digital or scanned vendor invoices. Gemini multimodal AI extracts header metadata and itemized billing rows,
           then PolicyGuard AP performs a live Three-Way Match against ERP PO and Goods Receipt records.

@@ -70,9 +70,8 @@
     - Connected Integrations (Slack channel, Deterministic Local DB).
     - Plan & Quotas (Starter Free with Upgrade link to `/pricing`).
     - Actions (Re-run Setup & Sign Out).
-- [ ] **Task 2.3: Dual-Mode Workspace Toggle (Sandbox Invoices vs. Uploaded Company Invoices)**
-  - When a user has 0 uploaded invoices in their company queue, show a friendly drag-and-drop prompt:
-    - *"Upload your PO line and Invoice CSV extracts, or drag a vendor invoice PDF to run your first 3-way match."*
+- [x] **Task 2.3: Dual-Mode Workspace Toggle (Sandbox Invoices vs. Uploaded Company Invoices)**
+  - Added top workspace switcher banner in `Dashboard.jsx` (`🧪 Showcase Sandbox` vs `🏢 My Enterprise Queue`) and friendly empty-state upload card when a company queue has 0 invoices.
 
 ---
 
@@ -80,9 +79,9 @@
 
 > **Goal:** Separate User A's data from User B's data so each company has their own isolated invoice queue and audit trail.
 
-- [ ] **Task 3.1: Multi-Tenant Backend API Routing**
-  - Update FastAPI backend to accept a `tenant_id` or `X-Company-Name` header.
-  - Isolate SQLite or PostgreSQL storage per organization.
+- [x] **Task 3.1: Multi-Tenant Backend API Routing**
+  - Added `tenant_id` column to `invoice_header` and `audit_log` (SQLite + Supabase PostgreSQL).
+  - Updated `/api/invoices`, `/api/invoices/upload-pdf`, `/api/invoices/reset-all`, `/api/invoices/process-all`, and `/api/audit-logs` to isolate data by `X-Tenant-ID`.
 - [ ] **Task 3.2: Custom CSV Table Uploader**
   - UI modal allowing users to drag & drop their ERP CSV extracts (`invoice_header.csv`, `invoice_line.csv`, `po_line.csv`, `goods_receipt.csv`).
   - Automated column mapping validator matching columns to the PolicyGuard schema.

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { API } from '../config';
+import { getTenantHeaders, getWorkspaceMode, loadStoredSession } from '../utils/session';
 
 export default function AuditLogs() {
   const [logs, setLogs] = useState([]);
@@ -7,12 +8,17 @@ export default function AuditLogs() {
   const [filter, setFilter] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const workspaceMode = getWorkspaceMode();
+  const { companyName } = loadStoredSession();
+
   const fetchLogs = async (invoiceFilter = '') => {
     setLoading(true);
     try {
       const params = new URLSearchParams({ limit: '100', offset: '0' });
       if (invoiceFilter) params.set('invoice_doc_number', invoiceFilter);
-      const res = await fetch(`${API}/audit-logs?${params}`);
+      const res = await fetch(`${API}/audit-logs?${params}`, {
+        headers: getTenantHeaders(),
+      });
       const data = await res.json();
       setLogs(data.logs || []);
       setTotal(data.total || 0);
@@ -51,8 +57,19 @@ export default function AuditLogs() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">📋 Audit Trail</h2>
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-lg font-semibold">📋 Audit Trail</h2>
+          <span
+            className={`px-2 py-0.5 text-[11px] font-bold rounded-full border ${
+              workspaceMode === 'company'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-amber-50 text-amber-800 border-amber-200'
+            }`}
+          >
+            {workspaceMode === 'company' ? `🏢 ${companyName}` : '🧪 Showcase Sandbox'}
+          </span>
+        </div>
         <span className="text-sm text-gray-500">{total} entries</span>
       </div>
 

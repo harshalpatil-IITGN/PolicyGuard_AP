@@ -310,10 +310,12 @@ def process_invoice(invoice_doc_number: str, update_status: bool = True) -> Invo
         raise ValueError(f"Invoice {invoice_doc_number} not found in Airtable")
 
     # ── Step 1: Lock — set status to Processing ─────────────────────────
+    inv_tenant_id = at.get_invoice_tenant_id(invoice_doc_number) if update_status else "sandbox"
     if update_status:
         at.update_invoice_status(header.record_id, InvoiceStatus.PROCESSING)
         audit.log_event(invoice_doc_number, "MATCH_STARTED", "Processing", "system",
-                        {"vendor": header.vendor_name, "vendor_id": header.vendor_id})
+                        {"vendor": header.vendor_name, "vendor_id": header.vendor_id},
+                        tenant_id=inv_tenant_id)
 
     # ── Step 2: Fetch invoice lines ─────────────────────────────────────
     inv_lines = at.get_invoice_lines(invoice_doc_number)
@@ -321,7 +323,7 @@ def process_invoice(invoice_doc_number: str, update_status: bool = True) -> Invo
         if update_status:
             at.update_invoice_status(header.record_id, InvoiceStatus.STOPPED)
             audit.log_event(invoice_doc_number, "MATCH_ERROR", "Stopped", "system",
-                            "No invoice lines found")
+                            "No invoice lines found", tenant_id=inv_tenant_id)
         return InvoiceMatchResult(
             invoice_doc_number=invoice_doc_number,
             vendor_id=header.vendor_id,
@@ -430,7 +432,8 @@ def process_invoice(invoice_doc_number: str, update_status: bool = True) -> Invo
                 "approver": final_approver_name or "N/A",
                 "stopped_lines": [lr.invoice_line_number for lr in line_results if lr.outcome == MatchOutcome.STOP],
                 "escalated_lines": [lr.invoice_line_number for lr in line_results if lr.outcome == MatchOutcome.ESCALATE],
-            }
+            },
+            tenant_id=inv_tenant_id,
         )
 
     logger.info(f"=== Match complete for {invoice_doc_number}: {overall.value} ===")

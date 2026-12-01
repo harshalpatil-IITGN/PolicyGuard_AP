@@ -20,7 +20,7 @@ import time
 from typing import Optional
 from urllib.parse import parse_qs
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -165,10 +165,15 @@ async def inspect_invoice(invoice_doc_number: str):
 # ═══════════════════════════════════════════════════════════════════════════
 
 @app.post("/api/invoices/upload-pdf", response_model=UploadPDFResponse)
-async def upload_pdf(file: UploadFile = File(...)):
-    """Accept a PDF, extract via Gemini, then run a live 3-way match."""
+async def upload_pdf(
+    file: UploadFile = File(...),
+    x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-ID"),
+):
+    """Accept a PDF, extract via Gemini, then run a live 3-way match (tenant-scoped)."""
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are accepted")
+
+    active_tenant = (x_tenant_id or "sandbox").strip() or "sandbox"
 
     try:
         # Save uploaded file
@@ -184,7 +189,7 @@ async def upload_pdf(file: UploadFile = File(...)):
         # Log extraction
         audit.log_event(
             extracted.get("header", {}).get("vendor_invoice_number", "UNKNOWN"),
-            "PDF_EXTRACTED", "", "gemini", extracted
+            "PDF_EXTRACTED", "", "gemini", extracted, tenant_id=active_tenant
         )
 
         # Try to match against ERP if PO or Vendor Invoice Number was extracted
@@ -193,7 +198,7 @@ async def upload_pdf(file: UploadFile = File(...)):
         po_number = extracted.get("header", {}).get("po_number")
 
         matching_doc = None
-        all_invs = at.get_all_invoices()
+        all_invs = at.get_all_invoices(tenant_id=active_tenant)
 
         if vendor_inv_num:
             clean_v_inv = engine.normalise_invoice_number(vendor_inv_num)
@@ -208,8 +213,17 @@ async def upload_pdf(file: UploadFile = File(...)):
                     matching_doc = inv.invoice_doc_number
                     break
 
+        if not matching_doc and active_tenant != "sandbox":
+            # Persist new PDF invoice into this company's isolated queue
+            matching_doc = at.create_tenant_invoice_from_pdf(
+                extracted=extracted,
+                pdf_filename=file.filename,
+                tenant_id=active_tenant,
+                status="Parked",
+            )
+
         if matching_doc:
-            logger.info(f"Found corresponding ERP invoice document: {matching_doc}. Running 3-way match...")
+            logger.info(f"Found/created ERP invoice document: {matching_doc} (tenant={active_tenant}). Running 3-way match...")
             match_result = engine.process_invoice(matching_doc)
 
         return UploadPDFResponse(
@@ -337,10 +351,19 @@ async def get_audit_logs(
     invoice_doc_number: Optional[str] = None,
     limit: int = 100,
     offset: int = 0,
+    x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-ID"),
 ):
-    """Return timestamped audit execution logs."""
-    logs = audit.get_logs(invoice_doc_number=invoice_doc_number, limit=limit, offset=offset)
-    total = audit.get_log_count(invoice_doc_number=invoice_doc_number)
+    """Return timestamped audit execution logs (optionally scoped by X-Tenant-ID)."""
+    logs = audit.get_logs(
+        invoice_doc_number=invoice_doc_number,
+        limit=limit,
+        offset=offset,
+        tenant_id=x_tenant_id,
+    )
+    total = audit.get_log_count(
+        invoice_doc_number=invoice_doc_number,
+        tenant_id=x_tenant_id,
+    )
     return {
         "total": total,
         "limit": limit,
@@ -350,16 +373,20 @@ async def get_audit_logs(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# GET /api/invoices — list invoices (with optional status filter)
+# GET /api/invoices — list invoices (with optional status & tenant filter)
 # ═══════════════════════════════════════════════════════════════════════════
 
 @app.get("/api/invoices")
-async def list_invoices(status: Optional[str] = None):
-    """List invoices from Airtable with optional status filter."""
+async def list_invoices(
+    status: Optional[str] = None,
+    x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-ID"),
+):
+    """List invoices with optional status and X-Tenant-ID isolation filter."""
     try:
-        invoices = at.get_all_invoices(status=status)
+        invoices = at.get_all_invoices(status=status, tenant_id=x_tenant_id)
         return {
             "count": len(invoices),
+            "tenant_id": x_tenant_id or "all",
             "invoices": [inv.model_dump() for inv in invoices],
         }
     except Exception as e:
@@ -398,11 +425,17 @@ async def update_invoice_status(invoice_doc_number: str, req: UpdateStatusReques
 
 
 @app.post("/api/invoices/reset-all")
-async def reset_all_invoices_endpoint():
-    """Reset all invoice statuses back to Parked."""
+async def reset_all_invoices_endpoint(
+    x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-ID"),
+):
+    """Reset invoice statuses back to Parked (scoped to X-Tenant-ID if provided)."""
     try:
-        count = at.reset_all_invoices(InvoiceStatus.PARKED)
-        audit.log_event("ALL", "STATUS_RESET_ALL", "Parked", "user", f"Reset {count} invoices to Parked")
+        count = at.reset_all_invoices(InvoiceStatus.PARKED, tenant_id=x_tenant_id)
+        audit.log_event(
+            "ALL", "STATUS_RESET_ALL", "Parked", "user",
+            f"Reset {count} invoices to Parked",
+            tenant_id=x_tenant_id or "sandbox",
+        )
         return {"success": True, "message": f"Successfully reset {count} invoices to Parked", "count": count}
     except Exception as e:
         logger.exception("Error resetting all invoices")
@@ -727,10 +760,12 @@ async def get_current_tenant_info():
 # ═══════════════════════════════════════════════════════════════════════════
 
 @app.post("/api/invoices/process-all")
-async def process_all_parked():
-    """Process all parked invoices in document number order (GEN-2)."""
+async def process_all_parked(
+    x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-ID"),
+):
+    """Process all parked invoices in document number order (GEN-2), scoped by X-Tenant-ID."""
     try:
-        invoices = at.get_all_parked_invoices()
+        invoices = at.get_all_parked_invoices(tenant_id=x_tenant_id)
         # GEN-2: Sort by document number, lowest first
         invoices.sort(key=lambda x: x.invoice_doc_number)
 

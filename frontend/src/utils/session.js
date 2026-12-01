@@ -90,6 +90,26 @@ export function clearSession() {
   localStorage.removeItem('policyguard_company');
   localStorage.removeItem('policyguard_onboarding');
   localStorage.removeItem('policyguard_tenant');
+  localStorage.removeItem('policyguard_workspace_mode');
+}
+
+export function getWorkspaceMode() {
+  return localStorage.getItem('policyguard_workspace_mode') === 'company' ? 'company' : 'sandbox';
+}
+
+export function setWorkspaceMode(mode) {
+  localStorage.setItem('policyguard_workspace_mode', mode === 'company' ? 'company' : 'sandbox');
+}
+
+export function getTenantHeaders(overrideMode = null) {
+  const mode = overrideMode || getWorkspaceMode();
+  if (mode === 'company') {
+    const { user } = loadStoredSession();
+    if (user?.tenantId) {
+      return { 'X-Tenant-ID': user.tenantId };
+    }
+  }
+  return { 'X-Tenant-ID': 'sandbox' };
 }
 
 export async function fetchAndSyncProfile(apiBase, email) {

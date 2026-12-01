@@ -134,12 +134,16 @@ def init_tenant_tables():
         if conn.is_postgres:
             conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT")
             conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id TEXT")
+            conn.execute("ALTER TABLE invoice_header ADD COLUMN IF NOT EXISTS tenant_id TEXT DEFAULT 'sandbox'")
         else:
             cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
             if "password_hash" not in cols:
                 conn.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
             if "google_id" not in cols:
                 conn.execute("ALTER TABLE users ADD COLUMN google_id TEXT")
+            inv_cols = [r[1] for r in conn.execute("PRAGMA table_info(invoice_header)").fetchall()]
+            if "tenant_id" not in inv_cols:
+                conn.execute("ALTER TABLE invoice_header ADD COLUMN tenant_id TEXT DEFAULT 'sandbox'")
         conn.commit()
     _tenant_tables_initialized = True
 
@@ -609,17 +613,35 @@ def get_invoice_header(invoice_doc_number: str) -> Optional[InvoiceHeader]:
         )
 
 
-def get_all_invoices(status: Optional[str] = None) -> list[InvoiceHeader]:
-    """Fetch all invoices, optionally filtered by status."""
+def _tenant_where_clause(tenant_id: Optional[str]) -> tuple[str, list]:
+    """Build SQL WHERE condition for tenant isolation."""
+    if not tenant_id:
+        return "", []
+    if tenant_id == "sandbox":
+        return "(tenant_id = 'sandbox' OR tenant_id IS NULL)", []
+    return "tenant_id = ?", [tenant_id]
+
+
+def get_all_invoices(status: Optional[str] = None, tenant_id: Optional[str] = None) -> list[InvoiceHeader]:
+    """Fetch all invoices, optionally filtered by status and tenant_id."""
+    init_tenant_tables()
     if is_sql_erp_source():
         with _get_db() as conn:
+            clauses: list[str] = []
+            params: list = []
             if status:
-                rows = conn.execute(
-                    "SELECT * FROM invoice_header WHERE lower(status) = lower(?)",
-                    (status,),
-                ).fetchall()
-            else:
-                rows = conn.execute("SELECT * FROM invoice_header").fetchall()
+                clauses.append("lower(status) = lower(?)")
+                params.append(status)
+            t_clause, t_params = _tenant_where_clause(tenant_id)
+            if t_clause:
+                clauses.append(t_clause)
+                params.extend(t_params)
+
+            sql = "SELECT * FROM invoice_header"
+            if clauses:
+                sql += " WHERE " + " AND ".join(clauses)
+
+            rows = conn.execute(sql, tuple(params)).fetchall()
 
             results = []
             for r in rows:
@@ -674,8 +696,92 @@ def get_all_invoices(status: Optional[str] = None) -> list[InvoiceHeader]:
         return results
 
 
-def get_all_parked_invoices() -> list[InvoiceHeader]:
-    return get_all_invoices(status="Parked")
+def get_all_parked_invoices(tenant_id: Optional[str] = None) -> list[InvoiceHeader]:
+    return get_all_invoices(status="Parked", tenant_id=tenant_id)
+
+
+def get_invoice_tenant_id(invoice_doc_number: str) -> str:
+    """Return the tenant_id associated with an invoice document, defaulting to 'sandbox'."""
+    init_tenant_tables()
+    if is_sql_erp_source():
+        with _get_db() as conn:
+            row = conn.execute(
+                "SELECT tenant_id FROM invoice_header WHERE invoice_doc_number = ? LIMIT 1",
+                (str(invoice_doc_number),),
+            ).fetchone()
+            if row and dict(row).get("tenant_id"):
+                return str(dict(row)["tenant_id"])
+    return "sandbox"
+
+
+def create_tenant_invoice_from_pdf(
+    extracted: dict,
+    pdf_filename: str,
+    tenant_id: str,
+    status: str = "Parked",
+) -> str:
+    """Persist a PDF-extracted invoice into invoice_header and invoice_line for a specific tenant."""
+    import uuid, datetime
+    init_tenant_tables()
+    hdr = extracted.get("header", {}) or {}
+    lines = extracted.get("lines", []) or []
+
+    doc_num = f"PDF-{uuid.uuid4().hex[:8].upper()}"
+    record_id = f"rec_{doc_num}"
+    now_date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+    vendor_name = _safe_str(hdr.get("vendor_name"), "Uploaded Vendor")
+    vendor_inv = _safe_str(hdr.get("vendor_invoice_number"), doc_num)
+    po_num = _safe_str(hdr.get("po_number"), "")
+    currency = _safe_str(hdr.get("currency"), "INR")
+    gross_amount = _safe_str(hdr.get("gross_amount") or hdr.get("total_amount"), "0")
+    gst_amount = _safe_str(hdr.get("gst_amount"), "0")
+    inv_date = _safe_str(hdr.get("invoice_date"), now_date)
+
+    if is_sql_erp_source():
+        with _get_db() as conn:
+            conn.execute(
+                """
+                INSERT INTO invoice_header
+                (record_id, invoice_doc_number, fiscal_year, company_code, vendor_id, vendor_name,
+                 vendor_gstin, vendor_invoice_number, invoice_date, posting_date, parked_at, parked_by,
+                 po_numbers_quoted, currency, gross_amount, gst_amount, status, invoice_pdf_path, tenant_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record_id, doc_num, "2026", "1000", _safe_str(hdr.get("vendor_id"), "V-PDF"),
+                    vendor_name, _safe_str(hdr.get("vendor_gstin"), ""), vendor_inv,
+                    inv_date, now_date, now_date, "pdf_ingestion", po_num,
+                    currency, gross_amount, gst_amount, status, pdf_filename, tenant_id,
+                ),
+            )
+            for idx, ln in enumerate(lines, start=1):
+                line_rec_id = f"rec_{doc_num}_L{idx}"
+                conn.execute(
+                    """
+                    INSERT INTO invoice_line
+                    (record_id, invoice_doc_number, invoice_line_number, po_number, po_item_quoted,
+                     material_id, item_text, hsn_sac_code, billed_qty, billed_unit, unit_price,
+                     line_net_amount, gst_rate_pct, gst_amount)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        line_rec_id, doc_num, str(ln.get("line_number") or idx),
+                        _safe_str(ln.get("po_number") or po_num, ""),
+                        _safe_str(ln.get("po_item") or "10", "10"),
+                        _safe_str(ln.get("material_id"), ""),
+                        _safe_str(ln.get("description") or ln.get("item_text"), "PDF Line Item"),
+                        _safe_str(ln.get("hsn_sac_code"), ""),
+                        _safe_str(ln.get("qty") or ln.get("billed_qty"), "1"),
+                        _safe_str(ln.get("unit") or ln.get("billed_unit"), "EA"),
+                        _safe_str(ln.get("unit_price"), "0"),
+                        _safe_str(ln.get("net_amount") or ln.get("line_net_amount"), "0"),
+                        _safe_str(ln.get("gst_rate_pct"), "18"),
+                        _safe_str(ln.get("gst_amount"), "0"),
+                    ),
+                )
+            conn.commit()
+    return doc_num
 
 
 def update_invoice_status(record_id: str, status: InvoiceStatus) -> None:
@@ -693,14 +799,21 @@ def update_invoice_status(record_id: str, status: InvoiceStatus) -> None:
         logger.info(f"[AIRTABLE] Updated invoice {record_id} status to {status.value}")
 
 
-def reset_all_invoices(status: InvoiceStatus = InvoiceStatus.PARKED) -> int:
-    """Reset status of all invoice_header records back to Parked."""
+def reset_all_invoices(status: InvoiceStatus = InvoiceStatus.PARKED, tenant_id: Optional[str] = None) -> int:
+    """Reset status of invoice_header records back to Parked (scoped to tenant_id if provided)."""
+    init_tenant_tables()
     if is_sql_erp_source():
         with _get_db() as conn:
-            cursor = conn.execute("UPDATE invoice_header SET status = ?", (status.value,))
+            t_clause, t_params = _tenant_where_clause(tenant_id)
+            sql = "UPDATE invoice_header SET status = ?"
+            params = [status.value]
+            if t_clause:
+                sql += f" WHERE {t_clause}"
+                params.extend(t_params)
+            cursor = conn.execute(sql, tuple(params))
             count = cursor.rowcount
             conn.commit()
-            logger.info(f"[LOCAL ERP] Reset {count} invoices to {status.value}")
+            logger.info(f"[SQL ERP] Reset {count} invoices (tenant={tenant_id or 'all'}) to {status.value}")
             return count
     else:
         records = _table(AT_INVOICE_HEADER).all()
