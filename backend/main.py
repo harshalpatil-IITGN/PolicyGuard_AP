@@ -73,6 +73,7 @@ async def health():
     return {
         "status": "healthy",
         "service": "PolicyGuard AP",
+        "data_source": config.ERP_DATA_SOURCE,
         "business_date": config.BUSINESS_DATE.isoformat(),
     }
 

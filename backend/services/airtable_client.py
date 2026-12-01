@@ -1,8 +1,9 @@
 """
-ERP Client — Dual-mode data access layer for Ashvaka ERP.
+ERP Client — Multi-mode data access layer for Ashvaka ERP.
 Seamlessly switches between:
-  1. "local": SQLite database (data/local_erp.db) populated directly from your downloaded Airtable CSVs (zero row limits, $0 cost, instant, offline-capable)
-  2. "airtable": pyairtable live API connection
+  1. "supabase": Supabase PostgreSQL database via DATABASE_URL (persistent, monitorable cloud DB)
+  2. "local": SQLite database (data/local_erp.db) populated directly from CSVs (zero cost, offline-capable)
+  3. "airtable": pyairtable live API connection
 
 Every function returns identical Pydantic domain models.
 """
@@ -10,7 +11,6 @@ Every function returns identical Pydantic domain models.
 from __future__ import annotations
 
 import logging
-import sqlite3
 from typing import Optional
 
 from pyairtable import Api
@@ -19,7 +19,6 @@ from config import (
     AIRTABLE_API_KEY,
     AIRTABLE_BASE_ID,
     ERP_DATA_SOURCE,
-    LOCAL_ERP_DB_PATH,
     AT_INVOICE_HEADER,
     AT_INVOICE_LINE,
     AT_PO_HEADER,
@@ -42,6 +41,7 @@ from models.schemas import (
     PriorInvoice,
     InvoiceStatus,
 )
+from services.db_helper import get_erp_db as _get_db, is_sql_erp_source
 
 logger = logging.getLogger(__name__)
 
@@ -64,17 +64,14 @@ def _table(name: str):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Local SQLite client
+# SQL Database Client (Supabase PostgreSQL or Local SQLite)
 # ═══════════════════════════════════════════════════════════════════════════
-
-def _get_db():
-    conn = sqlite3.connect(str(LOCAL_ERP_DB_PATH))
-    conn.row_factory = sqlite3.Row
-    return conn
-
 
 import hashlib
 import secrets
+
+_tenant_tables_initialized = False
+
 
 def _hash_password(password: str) -> str:
     """Generate salted SHA-256 hash."""
@@ -91,53 +88,60 @@ def _verify_password(stored_hash: str, password: str) -> bool:
 
 
 def init_tenant_tables():
-    """Ensure tenants and users tables exist in local database with all columns."""
-    if ERP_DATA_SOURCE == "local":
-        with _get_db() as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS tenants (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    industry TEXT,
-                    erp_system TEXT,
-                    currency TEXT DEFAULT 'INR',
-                    data_source TEXT DEFAULT 'mock',
-                    slack_channel TEXT DEFAULT '#supervity_proj_1',
-                    policy_type TEXT DEFAULT 'fin_ap_07',
-                    plan TEXT DEFAULT 'Starter Free',
-                    created_at TEXT
-                )
-            """)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS users (
-                    id TEXT PRIMARY KEY,
-                    tenant_id TEXT,
-                    email TEXT UNIQUE NOT NULL,
-                    full_name TEXT,
-                    role TEXT DEFAULT 'ap_manager',
-                    created_at TEXT,
-                    password_hash TEXT,
-                    google_id TEXT,
-                    FOREIGN KEY(tenant_id) REFERENCES tenants(id)
-                )
-            """)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS password_resets (
-                    id TEXT PRIMARY KEY,
-                    email TEXT NOT NULL,
-                    token TEXT UNIQUE NOT NULL,
-                    expires_at TEXT NOT NULL,
-                    used INTEGER DEFAULT 0,
-                    created_at TEXT NOT NULL
-                )
-            """)
-            # Ensure any missing columns are added gracefully
+    """Ensure tenants, users, and password_resets tables exist with all columns."""
+    global _tenant_tables_initialized
+    if _tenant_tables_initialized or not is_sql_erp_source():
+        return
+    with _get_db() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS tenants (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                industry TEXT,
+                erp_system TEXT,
+                currency TEXT DEFAULT 'INR',
+                data_source TEXT DEFAULT 'mock',
+                slack_channel TEXT DEFAULT '#supervity_proj_1',
+                policy_type TEXT DEFAULT 'fin_ap_07',
+                plan TEXT DEFAULT 'Starter Free',
+                created_at TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT,
+                email TEXT UNIQUE NOT NULL,
+                full_name TEXT,
+                role TEXT DEFAULT 'ap_manager',
+                created_at TEXT,
+                password_hash TEXT,
+                google_id TEXT,
+                FOREIGN KEY(tenant_id) REFERENCES tenants(id)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS password_resets (
+                id TEXT PRIMARY KEY,
+                email TEXT NOT NULL,
+                token TEXT UNIQUE NOT NULL,
+                expires_at TEXT NOT NULL,
+                used INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+        """)
+        # Ensure any missing columns are added gracefully
+        if conn.is_postgres:
+            conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT")
+            conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id TEXT")
+        else:
             cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
             if "password_hash" not in cols:
                 conn.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
             if "google_id" not in cols:
                 conn.execute("ALTER TABLE users ADD COLUMN google_id TEXT")
-            conn.commit()
+        conn.commit()
+    _tenant_tables_initialized = True
 
 
 def get_user_by_email(email: str) -> Optional[dict]:
@@ -145,7 +149,7 @@ def get_user_by_email(email: str) -> Optional[dict]:
     init_tenant_tables()
     if not email:
         return None
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             row = conn.execute("""
                 SELECT u.id as user_id, u.email, u.full_name, u.role, u.password_hash, u.google_id,
@@ -176,16 +180,25 @@ def register_user(data: dict) -> dict:
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     pwd_hash = _hash_password(raw_password) if raw_password else None
 
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             existing = conn.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(?)", (email,)).fetchone()
             if existing:
                 raise ValueError("An account with this email already exists.")
 
             conn.execute("""
-                INSERT OR REPLACE INTO tenants 
+                INSERT INTO tenants 
                 (id, name, industry, erp_system, currency, data_source, slack_channel, policy_type, plan, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (id) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    industry = EXCLUDED.industry,
+                    erp_system = EXCLUDED.erp_system,
+                    currency = EXCLUDED.currency,
+                    data_source = EXCLUDED.data_source,
+                    slack_channel = EXCLUDED.slack_channel,
+                    policy_type = EXCLUDED.policy_type,
+                    plan = EXCLUDED.plan
             """, (
                 tenant_id,
                 company_name,
@@ -276,7 +289,7 @@ def authenticate_google_user(email: str, full_name: str, google_id: str) -> tupl
     user_id = f"user_{uuid.uuid4().hex[:8]}"
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             conn.execute("""
                 INSERT INTO tenants 
@@ -342,7 +355,7 @@ def create_password_reset(email: str) -> Optional[dict]:
     expires_at = (now + datetime.timedelta(hours=1)).isoformat()
     now_iso = now.isoformat()
 
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             conn.execute("""
                 INSERT INTO password_resets (id, email, token, expires_at, used, created_at)
@@ -366,7 +379,7 @@ def reset_password_with_token(token: str, new_password: str) -> tuple[bool, str]
     if not token or not new_password:
         return False, "INVALID_INPUT"
 
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             row = conn.execute("""
                 SELECT * FROM password_resets WHERE token = ? AND used = 0
@@ -399,23 +412,34 @@ def reset_password_with_token(token: str, new_password: str) -> tuple[bool, str]
 
 
 def save_tenant_and_user(data: dict) -> dict:
-    """Store tenant and user profile into local database."""
+    """Store or update tenant and user profile without wiping auth credentials."""
     import uuid, datetime
     init_tenant_tables()
     company_name = data.get("company_name") or "My Enterprise Corp"
-    tenant_id = data.get("tenant_id") or f"tenant_{uuid.uuid4().hex[:8]}"
-    user_id = data.get("user_id") or f"user_{uuid.uuid4().hex[:8]}"
-    email = data.get("email") or f"admin@{company_name.lower().replace(' ', '')}.com"
+    email = (data.get("email") or f"admin@{company_name.lower().replace(' ', '')}.com").strip().lower()
     full_name = data.get("full_name") or "Enterprise User"
     role = data.get("role") or "ap_manager"
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-    if ERP_DATA_SOURCE == "local":
+    existing_user = get_user_by_email(email)
+    tenant_id = data.get("tenant_id") or (existing_user.get("tenant_id") if existing_user else None) or f"tenant_{uuid.uuid4().hex[:8]}"
+    user_id = data.get("user_id") or (existing_user.get("user_id") if existing_user else None) or f"user_{uuid.uuid4().hex[:8]}"
+
+    if is_sql_erp_source():
         with _get_db() as conn:
             conn.execute("""
-                INSERT OR REPLACE INTO tenants 
+                INSERT INTO tenants 
                 (id, name, industry, erp_system, currency, data_source, slack_channel, policy_type, plan, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (id) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    industry = EXCLUDED.industry,
+                    erp_system = EXCLUDED.erp_system,
+                    currency = EXCLUDED.currency,
+                    data_source = EXCLUDED.data_source,
+                    slack_channel = EXCLUDED.slack_channel,
+                    policy_type = EXCLUDED.policy_type,
+                    plan = EXCLUDED.plan
             """, (
                 tenant_id,
                 company_name,
@@ -429,18 +453,25 @@ def save_tenant_and_user(data: dict) -> dict:
                 now_iso
             ))
 
-            conn.execute("""
-                INSERT OR REPLACE INTO users
-                (id, tenant_id, email, full_name, role, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (
-                user_id,
-                tenant_id,
-                email,
-                full_name,
-                role,
-                now_iso
-            ))
+            if existing_user:
+                conn.execute("""
+                    UPDATE users
+                    SET tenant_id = ?, full_name = ?, role = ?
+                    WHERE LOWER(email) = LOWER(?)
+                """, (tenant_id, full_name, role, email))
+            else:
+                conn.execute("""
+                    INSERT INTO users
+                    (id, tenant_id, email, full_name, role, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (
+                    user_id,
+                    tenant_id,
+                    email,
+                    full_name,
+                    role,
+                    now_iso
+                ))
             conn.commit()
 
     return {
@@ -457,7 +488,7 @@ def save_tenant_and_user(data: dict) -> dict:
 def get_current_tenant() -> dict:
     """Retrieve active tenant profile or sensible fallback."""
     init_tenant_tables()
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             row = conn.execute("SELECT * FROM tenants ORDER BY created_at DESC LIMIT 1").fetchone()
             if row:
@@ -509,7 +540,7 @@ def _safe_str(val, default: str = "") -> str:
 
 def get_invoice_header(invoice_doc_number: str) -> Optional[InvoiceHeader]:
     """Fetch a single invoice header by its document number."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             row = conn.execute(
                 "SELECT * FROM invoice_header WHERE invoice_doc_number = ?",
@@ -570,7 +601,7 @@ def get_invoice_header(invoice_doc_number: str) -> Optional[InvoiceHeader]:
 
 def get_all_invoices(status: Optional[str] = None) -> list[InvoiceHeader]:
     """Fetch all invoices, optionally filtered by status."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             if status:
                 rows = conn.execute(
@@ -639,7 +670,7 @@ def get_all_parked_invoices() -> list[InvoiceHeader]:
 
 def update_invoice_status(record_id: str, status: InvoiceStatus) -> None:
     """Update the status of an invoice_header record."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             conn.execute(
                 "UPDATE invoice_header SET status = ? WHERE record_id = ? OR invoice_doc_number = ?",
@@ -654,7 +685,7 @@ def update_invoice_status(record_id: str, status: InvoiceStatus) -> None:
 
 def reset_all_invoices(status: InvoiceStatus = InvoiceStatus.PARKED) -> int:
     """Reset status of all invoice_header records back to Parked."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             cursor = conn.execute("UPDATE invoice_header SET status = ?", (status.value,))
             count = cursor.rowcount
@@ -674,7 +705,7 @@ def reset_all_invoices(status: InvoiceStatus = InvoiceStatus.PARKED) -> int:
 
 def get_invoice_lines(invoice_doc_number: str) -> list[InvoiceLine]:
     """Fetch all lines for a given invoice document number."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             rows = conn.execute(
                 "SELECT * FROM invoice_line WHERE invoice_doc_number = ? ORDER BY CAST(invoice_line_number AS INTEGER)",
@@ -733,7 +764,7 @@ def get_invoice_lines(invoice_doc_number: str) -> list[InvoiceLine]:
 
 def get_po_header(po_number: str) -> Optional[POHeader]:
     """Fetch a PO header by its number."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             row = conn.execute(
                 "SELECT * FROM po_header WHERE po_number = ?",
@@ -788,7 +819,7 @@ def get_po_header(po_number: str) -> Optional[POHeader]:
 
 def get_po_line(po_number: str, po_item: int) -> Optional[POLine]:
     """Fetch a single PO line."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             row = conn.execute(
                 "SELECT * FROM po_line WHERE po_number = ? AND CAST(po_item AS INTEGER) = ?",
@@ -808,7 +839,7 @@ def get_po_line(po_number: str, po_item: int) -> Optional[POLine]:
 
 def get_po_lines_for_po(po_number: str) -> list[POLine]:
     """Fetch all lines for a PO."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             rows = conn.execute(
                 "SELECT * FROM po_line WHERE po_number = ?",
@@ -881,7 +912,7 @@ def _parse_po_line_dict(f: dict) -> POLine:
 
 def get_goods_receipts(po_number: str, po_item: int) -> list[GoodsReceipt]:
     """Fetch all goods receipt rows for a specific PO line."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             rows = conn.execute(
                 "SELECT * FROM goods_receipt WHERE po_number = ? AND CAST(po_item AS INTEGER) = ?",
@@ -949,7 +980,7 @@ def get_goods_receipts(po_number: str, po_item: int) -> list[GoodsReceipt]:
 
 def get_material(material_id: str) -> Optional[Material]:
     """Fetch material master data."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             row = conn.execute(
                 "SELECT * FROM material WHERE material_id = ?",
@@ -1000,7 +1031,7 @@ def get_material(material_id: str) -> Optional[Material]:
 
 def get_unit_conversions(material_id: str) -> list[UnitConversion]:
     """Fetch all unit conversion rows for a material."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             rows = conn.execute(
                 "SELECT * FROM unit_conversion WHERE material_id = ?",
@@ -1046,7 +1077,7 @@ def get_unit_conversions(material_id: str) -> list[UnitConversion]:
 
 def get_approver_matrix() -> list[ApproverRule]:
     """Fetch the full approver matrix."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             rows = conn.execute("SELECT * FROM approver_matrix").fetchall()
             rules = []
@@ -1091,7 +1122,7 @@ def get_approver_matrix() -> list[ApproverRule]:
 
 def get_prior_invoices(po_number: str, po_item: int) -> list[PriorInvoice]:
     """Fetch prior invoiced records for a specific PO line."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             rows = conn.execute(
                 "SELECT * FROM prior_invoice WHERE po_number = ? AND CAST(po_item AS INTEGER) = ?",
@@ -1153,7 +1184,7 @@ def get_prior_invoices(po_number: str, po_item: int) -> list[PriorInvoice]:
 
 def get_prior_invoices_for_po(po_number: str) -> list[PriorInvoice]:
     """Fetch ALL prior invoiced records for an entire PO (for CUM-1 check)."""
-    if ERP_DATA_SOURCE == "local":
+    if is_sql_erp_source():
         with _get_db() as conn:
             rows = conn.execute(
                 "SELECT * FROM prior_invoice WHERE po_number = ?",

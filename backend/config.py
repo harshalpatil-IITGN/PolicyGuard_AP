@@ -48,8 +48,13 @@ IST = timezone(timedelta(hours=5, minutes=30))
 _raw_biz_date = os.environ.get("BUSINESS_DATE", "2026-10-09T18:00:00+05:30")
 BUSINESS_DATE: datetime = datetime.fromisoformat(_raw_biz_date)
 
-# ── Data Source Mode: "airtable" or "local" (SQLite mock ERP when Airtable limits hit) ──
-ERP_DATA_SOURCE: str = os.environ.get("ERP_DATA_SOURCE", "local")
+# ── Data Source Mode: "supabase", "local", or "airtable" ──────────────────
+# When DATABASE_URL is provided and ERP_DATA_SOURCE != "airtable", Supabase Postgres is used automatically.
+DATABASE_URL: str = os.environ.get("DATABASE_URL", "")
+ERP_DATA_SOURCE: str = os.environ.get(
+    "ERP_DATA_SOURCE",
+    "supabase" if DATABASE_URL else "local",
+)
 
 # ── Paths ────────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent

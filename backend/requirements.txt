@@ -22,5 +22,8 @@ pydantic==2.10.4
 python-dotenv==1.0.1
 python-multipart==0.0.20
 
+# Database (Supabase PostgreSQL)
+psycopg2-binary==2.9.13
+
 # CORS
 httpx==0.28.1
