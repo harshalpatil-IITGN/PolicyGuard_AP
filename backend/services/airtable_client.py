@@ -740,6 +740,17 @@ def create_tenant_invoice_from_pdf(
 
     if is_sql_erp_source():
         with _get_db() as conn:
+            resolved_vendor_id = _safe_str(hdr.get("vendor_id"), "")
+            if not resolved_vendor_id and po_num:
+                po_row = conn.execute(
+                    "SELECT vendor_id FROM po_header WHERE po_number = ? LIMIT 1",
+                    (po_num,),
+                ).fetchone()
+                if po_row and dict(po_row).get("vendor_id"):
+                    resolved_vendor_id = str(dict(po_row)["vendor_id"])
+            if not resolved_vendor_id:
+                resolved_vendor_id = "V-PDF"
+
             conn.execute(
                 """
                 INSERT INTO invoice_header
@@ -749,7 +760,7 @@ def create_tenant_invoice_from_pdf(
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    record_id, doc_num, "2026", "1000", _safe_str(hdr.get("vendor_id"), "V-PDF"),
+                    record_id, doc_num, "2026", "1000", resolved_vendor_id,
                     vendor_name, _safe_str(hdr.get("vendor_gstin"), ""), vendor_inv,
                     inv_date, now_date, now_date, "pdf_ingestion", po_num,
                     currency, gross_amount, gst_amount, status, pdf_filename, tenant_id,
@@ -757,6 +768,24 @@ def create_tenant_invoice_from_pdf(
             )
             for idx, ln in enumerate(lines, start=1):
                 line_rec_id = f"rec_{doc_num}_L{idx}"
+                line_po = _safe_str(ln.get("po_number") or po_num, "")
+                line_po_item = _safe_str(ln.get("po_item") or "10", "10")
+                line_mat_id = _safe_str(ln.get("material_id"), "")
+                if not line_mat_id and line_po and line_po_item.isdigit():
+                    pl_row = conn.execute(
+                        "SELECT material_id FROM po_line WHERE po_number = ? AND CAST(po_item AS INTEGER) = ? LIMIT 1",
+                        (line_po, int(line_po_item)),
+                    ).fetchone()
+                    if pl_row and dict(pl_row).get("material_id"):
+                        line_mat_id = str(dict(pl_row)["material_id"])
+
+                raw_qty = ln.get("quantity")
+                if raw_qty is None:
+                    raw_qty = ln.get("qty") if ln.get("qty") is not None else ln.get("billed_qty")
+
+                raw_desc = ln.get("material_description") or ln.get("description") or ln.get("item_text")
+                raw_net = ln.get("line_net_amount") if ln.get("line_net_amount") is not None else ln.get("net_amount")
+
                 conn.execute(
                     """
                     INSERT INTO invoice_line
@@ -767,15 +796,15 @@ def create_tenant_invoice_from_pdf(
                     """,
                     (
                         line_rec_id, doc_num, str(ln.get("line_number") or idx),
-                        _safe_str(ln.get("po_number") or po_num, ""),
-                        _safe_str(ln.get("po_item") or "10", "10"),
-                        _safe_str(ln.get("material_id"), ""),
-                        _safe_str(ln.get("description") or ln.get("item_text"), "PDF Line Item"),
+                        line_po,
+                        line_po_item,
+                        line_mat_id,
+                        _safe_str(raw_desc, "PDF Line Item"),
                         _safe_str(ln.get("hsn_sac_code"), ""),
-                        _safe_str(ln.get("qty") or ln.get("billed_qty"), "1"),
+                        _safe_str(raw_qty, "1"),
                         _safe_str(ln.get("unit") or ln.get("billed_unit"), "EA"),
                         _safe_str(ln.get("unit_price"), "0"),
-                        _safe_str(ln.get("net_amount") or ln.get("line_net_amount"), "0"),
+                        _safe_str(raw_net, "0"),
                         _safe_str(ln.get("gst_rate_pct"), "18"),
                         _safe_str(ln.get("gst_amount"), "0"),
                     ),
