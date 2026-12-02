@@ -34,9 +34,9 @@ from models.schemas import (
     ProcessInvoiceResponse,
     UploadPDFResponse,
 )
-from services import airtable_client as at
 from services import audit_logger as audit
 from services import email_service
+from services import erp_client as at
 from services import gemini_service as gemini
 from services import matching_engine as engine
 from services import slack_service as slack

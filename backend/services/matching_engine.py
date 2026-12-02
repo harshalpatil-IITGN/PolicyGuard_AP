@@ -29,7 +29,7 @@ from models.schemas import (
     PriorInvoice,
     UnitConversion,
 )
-from services import airtable_client as at
+from services import erp_client as at
 from services import audit_logger as audit
 
 logger = logging.getLogger(__name__)
